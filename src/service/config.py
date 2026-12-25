@@ -52,3 +52,7 @@ class Settings(BaseSettings):
 
 def load_settings() -> Settings:
     return Settings()
+
+
+# The one shared settings object, read from .env at import time.
+settings = load_settings()

@@ -1,6 +1,8 @@
 import threading
 import keyboard
 
+from src.service.config import load_settings
+
 
 class PushToTalkTrigger:
     """Listens globally for a hotkey and exposes a thread-safe ON/OFF switch."""
@@ -48,3 +50,8 @@ class PushToTalkTrigger:
     def force_release(self) -> None:
         """Allows main.py to stop recording early (e.g., max duration timeout)."""
         self._pressed.clear()
+
+
+# The one shared trigger. The keyboard library fires once per key press, so
+# main and the graph nodes have to read the same instance.
+trigger = PushToTalkTrigger(load_settings().hotkey)
