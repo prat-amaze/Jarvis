@@ -1,0 +1,21 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Git Bash crash dumps
+*.stackdump
+
+# Virtual environments
+.venv
+
+# Secrets
+.env
+
+src/Memory
+src/links.json
+src/prompts.json
+

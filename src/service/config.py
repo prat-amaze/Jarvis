@@ -1,0 +1,54 @@
+"""Typed configuration, loaded from .env at the repo root."""
+
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=REPO_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    deepgram_api_key: str
+    # Not used by dictation. Kept so the rewrite slice does not need to touch
+    # the config module.
+    gemini_api_key: str | None = None
+
+    # Trigger
+    hotkey: str = "right ctrl"
+    max_utterance_seconds: int = 120
+
+    # Deepgram
+    model: str = "nova-3"
+    language: str = "en"
+    target_rate: int = 16000
+    keyterms: tuple[str, ...] = (
+        "Pratyush Khengle",
+        "LangGraph",
+        "LangChain",
+        "ChromaDB",
+        "FastAPI",
+        "Databricks",
+        "Sherlock",
+        "VibeApply",
+        "Loki",
+        "Darwinbox",
+        "RAG",
+    )
+
+    # Paste
+    paste_keystroke: str = "ctrl+v"
+    paste_settle_ms: int = 100
+    restore_delay_ms: int = 300
+
+    # History
+    history_size: int = 20
+
+
+def load_settings() -> Settings:
+    return Settings()

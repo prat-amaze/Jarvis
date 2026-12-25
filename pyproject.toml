@@ -1,0 +1,16 @@
+[project]
+name = "jarvis"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "keyboard>=0.13.5",
+    "numpy>=2.4.6",
+    "pydantic>=2.13.4",
+    "pydantic-settings>=2.16.4",
+    "scipy>=1.17.1",
+    "sounddevice>=0.5.5",
+    "websockets>=16.0",
+]
