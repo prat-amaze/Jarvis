@@ -1,7 +1,6 @@
 Better Wispr Flow
     STT Dictation & Rewrite Engine: Capture speech to text, clean filler words, and rewrite/draft emails, messages, answers, or prompts.
     Active Window & Selection Capture: Read the focused app name and any highlighted text before running a voice command so edits stay grounded.
-    App-Aware Output Presets: Match output structure automatically to the target app (short for chat, structured for email, raw for notes).
     Intent & Mode Router: Separate dictation, drafting, vault lookup, web search, form filling, and shell-open actions so modes do not collide.
 
 Memory
@@ -20,4 +19,8 @@ Assistant
 
 Miscellaneous
     Conflict & Staleness Checks: Flag outdated links, role titles, or contradictory rules before pasting.
-    Undo Stack & Local Audit Log: Keep recent pasted outputs for quick revert and log transcript -> intent -> memory/tool -> output in JSON.
+    Local Audit Log: Log transcript -> intent -> memory/tool -> output in JSON.
+
+Future Developments
+    App-Aware Output Presets: Match output structure automatically to the target app (short for chat, structured for email, raw for notes).
+    Undo Stack: Keep recent pasted outputs for quick revert.

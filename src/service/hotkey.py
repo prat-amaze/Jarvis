@@ -1,96 +1,50 @@
-"""Global push-to-talk trigger.
-
-A single keyboard.hook() drives a small state machine. hook() rather than
-add_hotkey(trigger_on_release=True) because it delivers every key event to
-one callback, which is what lets us notice the user typing mid-utterance
-without a second listener.
-
-The state machine lives in handle_event() and takes a plain event object,
-so it is testable without a keyboard attached. The hook is a thin adapter
-over it.
-"""
-
-from __future__ import annotations
-
-import asyncio
-from typing import Callable, Literal
-
+import threading
 import keyboard
 
-State = Literal["idle", "recording", "finalizing", "pasting"]
 
-_MODIFIERS = {
-    "ctrl",
-    "right ctrl",
-    "left ctrl",
-    "alt",
-    "right alt",
-    "left alt",
-    "shift",
-    "right shift",
-    "left shift",
-    "windows",
-    "cmd",
-}
+class PushToTalkTrigger:
+    """Listens globally for a hotkey and exposes a thread-safe ON/OFF switch."""
 
+    def __init__(self, hotkey: str) -> None:
+        self._hotkey = hotkey
 
-class PushToTalk:
-    def __init__(
-        self,
-        key: str,
-        on_start: Callable[[], None],
-        on_stop: Callable[[], None],
-        loop: asyncio.AbstractEventLoop,
-        on_other_key: Callable[[], None] | None = None,
-    ) -> None:
-        self._key = key.lower()
-        self._on_start = on_start
-        self._on_stop = on_stop
-        self._on_other_key = on_other_key
-        self._loop = loop
-        self._state: State = "idle"
-        self._hook = None
+        # Shared light switch across threads:
+        # False (OFF) by default -> .set() turns ON -> .clear() turns OFF
+        self._pressed = threading.Event()
 
-    @property
-    def state(self) -> State:
-        return self._state
-
-    def set_state(self, state: State) -> None:
-        """Set by the orchestrator so our own injected paste keystroke is
-        not mistaken for the user typing."""
-        self._state = state
+        # Used to ignore our own simulated 'ctrl+v' paste keystrokes
+        self._paused = False
 
     def start(self) -> None:
-        self._hook = keyboard.hook(self._dispatch)
+        """Starts the background OS keyboard listener."""
+        keyboard.on_press_key(self._hotkey, self._on_press)
+        keyboard.on_release_key(self._hotkey, self._on_release)
 
-    def stop(self) -> None:
-        if self._hook is not None:
-            self._hook()
-            self._hook = None
+    def _on_press(self, event) -> None:
+        """Runs on keyboard's background thread whenever the hotkey goes down."""
+        # 'keyboard' passes an 'event' object we don't need.
+        # Only flip the switch ON if we aren't currently pasting.
+        if not self._paused:
+            self._pressed.set()
 
-    def handle_event(self, event) -> None:
-        name = (getattr(event, "name", "") or "").lower()
-        event_type = getattr(event, "event_type", "")
+    def _on_release(self, event) -> None:
+        """Runs when the hotkey is released; always turns the switch OFF."""
+        self._pressed.clear()
 
-        if name == self._key:
-            if event_type == "down" and self._state == "idle":
-                self._state = "recording"
-                self._on_start()
-            elif event_type == "up" and self._state == "recording":
-                self._state = "finalizing"
-                self._on_stop()
-            return
+    def set_paused(self, paused: bool) -> None:
+        """Temporarily disables the trigger while pasting text."""
+        self._paused = paused
+        if paused:
+            self._pressed.clear()
 
-        # Any non-modifier key while recording means the paste will land
-        # mid-word. Worth recording, not worth cancelling over.
-        if (
-            self._state == "recording"
-            and event_type == "down"
-            and name not in _MODIFIERS
-            and self._on_other_key is not None
-        ):
-            self._on_other_key()
+    def wait_for_press(self) -> None:
+        """Freezes the calling thread (0% CPU) until the switch flips ON."""
+        self._pressed.wait()
 
-    def _dispatch(self, event) -> None:
-        """Runs on the keyboard listener thread. Must never block."""
-        self._loop.call_soon_threadsafe(self.handle_event, event)
+    def is_held(self) -> bool:
+        """Returns True as long as the hotkey remains held down."""
+        return self._pressed.is_set()
+
+    def force_release(self) -> None:
+        """Allows main.py to stop recording early (e.g., max duration timeout)."""
+        self._pressed.clear()

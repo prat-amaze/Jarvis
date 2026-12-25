@@ -6,10 +6,14 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
+    "deepctl>=0.5.1",
+    "deepgram-sdk>=7.24.0",
     "keyboard>=0.13.5",
     "numpy>=2.4.6",
+    "pillow>=11.3.0",
     "pydantic>=2.13.4",
     "pydantic-settings>=2.16.4",
+    "pyperclip>=1.11.0",
     "scipy>=1.17.1",
     "sounddevice>=0.5.5",
     "websockets>=16.0",
