@@ -7,6 +7,11 @@ class JarvisState(TypedDict, total=False):
     transcript: str
     # The route the router node picked.
     route: str
+    # The text highlighted in the focused window when the turn started. Empty
+    # when nothing was selected.
+    selection: str
+    # Context layer build from transcript + selection
+    context_layer: str
     # Recent turns, newest last. Bounded by settings.history_size. dictation and
     # compose close after one turn, act stays open until the loop stops.
     history: list[dict]

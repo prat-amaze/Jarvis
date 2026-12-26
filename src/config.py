@@ -2,9 +2,14 @@
 
 from pathlib import Path
 
+from dotenv import load_dotenv
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# pydantic-settings reads .env into the object only, but LangSmith reads
+# os.environ, so the tracing vars have to be put there explicitly.
+load_dotenv(REPO_ROOT / ".env")
 
 
 class Settings(BaseSettings):
@@ -20,9 +25,9 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None
 
     # Trigger
-    hotkey: str = "right ctrl"
+    hotkey: str = "right alt"
     # One-shot key that approves an irreversible command during an act session.
-    approval_hotkey: str = "right alt"
+    approval_hotkey: str = "right shift"
     max_utterance_seconds: int = 120
 
     # Deepgram
@@ -30,16 +35,12 @@ class Settings(BaseSettings):
     language: str = "en"
     target_rate: int = 16000
     keyterms: tuple[str, ...] = (
-        "Pratyush Khengle",
+        "Jarvis",
         "LangGraph",
         "LangChain",
         "ChromaDB",
         "FastAPI",
         "Databricks",
-        "Sherlock",
-        "VibeApply",
-        "Loki",
-        "Darwinbox",
         "RAG",
     )
 

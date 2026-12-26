@@ -18,6 +18,3 @@ def get_selected_text(settle_ms: int = 100) -> str:
         return pyperclip.paste().strip()
     except Exception:
         return ""
-
-time.sleep(2)
-get_selected_text()

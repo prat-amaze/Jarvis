@@ -9,8 +9,8 @@ from graph.state import JarvisState
 
 
 def paste(state: JarvisState) -> JarvisState:
-    """Copies the transcript to the clipboard and pastes it at the cursor."""
-    text = state.get("transcript", "")
+    """Copies the text to the clipboard and pastes it at the cursor."""
+    text = state.get("final_text") or state.get("transcript", "")
     if not text:
         return {}
 

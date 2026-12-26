@@ -6,6 +6,7 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
+    "deepagents>=0.7.56",
     "deepctl>=0.5.1",
     "deepgram-sdk>=7.24.0",
     "google-genai>=3.12.0",

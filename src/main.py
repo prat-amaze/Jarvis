@@ -7,6 +7,7 @@ from config import settings
 from graph.graph import build_graph
 from service.hotkey import trigger
 from service.overlay import ListeningOverlay, load_gif_frames
+from service.selection import get_selected_text
 from service.stt import LiveTranscriber
 
 
@@ -49,13 +50,15 @@ def run() -> None:
 
             # Pause the hotkey so our own paste shortcut doesn't start a new recording.
             trigger.set_paused(True)
-            app.invoke({"transcript": transcript})
+            selection = get_selected_text() #what happens if user deselects text before speaking ends
+            final= app.invoke({"transcript": transcript, "selection": selection})
             time.sleep(0.1)
             trigger.set_paused(False)
 
             # Hide only once the graph is done, so the overlay stays up as a
             # "still working" signal.
             overlay.hide()
+            print(f"final state: {final}")
     finally:
         overlay.close()
 
