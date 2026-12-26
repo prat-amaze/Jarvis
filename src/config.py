@@ -47,13 +47,16 @@ class Settings(BaseSettings):
     paste_keystroke: str = "ctrl+v"
     paste_settle_ms: int = 100
     restore_delay_ms: int = 300
-
+ 
     # History
     # The router's window. The router only needs enough to tell an elliptical
     # follow-up apart, so this is deliberately much smaller than the executor's.
     router_history_turns: int = 2
     # The executor's window: the act loop's session context.
     history_size: int = 20
+
+    # Path to the exported memory folder to import from on first run.
+    external_memory: Path = Path(r"C:\Users\praty\Downloads\Memory")
 
 
 def load_settings() -> Settings:

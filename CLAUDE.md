@@ -21,30 +21,50 @@ Application code:
 | `src/service/stt.py` | Deepgram streaming client |
 | `src/service/hotkey.py` | Global hotkey listener, push-to-talk plus approval |
 | `src/service/overlay.py` | Win32 layered window that plays the listening GIF |
-| `src/service/config.py` | Settings from `.env` |
+| `src/service/memory.py` | Creates the memory store: tiers, vaults |
+| `src/service/index.py` | The BM25 index over that store, and retrieval |
+| `src/config.py` | Settings from `.env` |
 
-Data layer, gitignored:
+Data layer, gitignored, created by `memory.py` on first run:
 
 | Path | Purpose |
 |---|---|
-| `src/Memory/` | Persistent memory, one markdown file per topic |
-| `src/Memory/index.md` | Index of every memory file |
-| `src/Memory/profile.md` | Who Pratyush is: employment, location, technical background |
-| `src/Memory/preferences.md` | How he wants the assistant to respond, channel rules, dictation cleanup |
-| `src/Memory/areas/*.md` | One file per project or topic (sherlock, job-search, loki, darwinbox-assignment, ...) |
-| `src/links.json` | Flat key to URL. The link vault |
-| `src/prompts.json` | Flat key to prompt template |
+| `src/Memory/user/` | Who he is. Always in context, never retrieved |
+| `src/Memory/preference/` | How he wants to be answered. Always in context, never retrieved |
+| `src/Memory/project/` | One file per project or topic. Retrieved by BM25 |
+| `src/Memory/activity/` | One file per activity or event. Retrieved by BM25 |
+| `src/Memory/links.json` | Flat key to URL. The link vault |
+| `src/Memory/prompts.json` | Flat key to prompt template |
 
 ## Memory model
 
-Claude Code style. `src/Memory/` holds one markdown file per topic, each with
-YAML frontmatter carrying `name` and `description`.
+`src/Memory/` holds one markdown file per topic. **The folder a file sits in is its
+tier**, and the tier decides how the file is used. The filename is the memory's name.
+The frontmatter carries `description` and `updated`.
 
-The `description` is what a retrieval step matches against to decide which files are
-relevant. It is not a summary for humans, write it so it reads well when a single line
-from it is shown next to a query. Keep it one line.
+```
+src/Memory/
+  user/             always in context
+    user-profile.md
+  preference/       always in context
+    communication-and-response-style.md
+  project/          retrieved only
+    sherlock.md
+    job-search.md
+  activity/         retrieved only
+    interview-with-acme.md
+```
 
-Two tiers, and the split matters:
+Why folder-as-tier rather than a `type:` field: the tier cannot go missing or
+disagree with itself, and a plain exported folder that declares no type still sorts
+correctly. The tier is chosen per file at import time, not by filename.
+
+The `description` is what retrieval matches against. It is not a summary for humans,
+write it so it reads well when a single line from it is shown next to a query. Keep it
+one line, and lead with the subject: "Pratyush's X" is a wasted prefix, since a term in
+more than half the files scores zero IDF.
+
+Two lifetimes, and the split matters:
 
 - **Permanent**, in `src/Memory/`. Facts and preferences that outlive the task.
 - **Session**, not in `src/Memory/`. Current topic, people in the thread, in-flight state.
@@ -53,7 +73,51 @@ Do not write session state to a memory file. Anything true only for the current
 conversation belongs in session context.
 
 Files use `[[relative/path]]` wiki-style links to reference each other, for example
-`[[areas/sherlock]]` from `profile.md`.
+`[[project/sherlock]]` from `user/user-profile.md`.
+
+### Retrieval
+
+Designed, not built. `src/service/index.py` today only parses the frontmatter and
+loads every file; there is no ranking and no `search` yet. The design is:
+
+BM25 over three fields, weights name 3, description 3, body 1, with per-field length
+normalization. This mirrors Claude Code's own memory search, so the exported files
+keep working. A term in the name or description counts triple the same term buried in
+a body, which is what lets a one-line description carry a whole file.
+
+Tokenization lowercases, drops stopwords, and strips a conservative set of suffixes so
+word forms collapse (`move`/`moving`, `apartment`/`apartments`, `build`/`building`).
+Terms in more than half the files are dropped as noise rather than scored.
+
+`search` ranks the `project` and `activity` tiers. `user` and `preference` are always
+in context, so ranking them would only let a profile that mentions a word outrank the
+file about it.
+
+The index is built at startup and lives in memory. There is no index file on disk, so
+there is nothing to go stale. Writing a memory file rebuilds that file's postings.
+
+At this size, around a dozen files, ranking is not load-bearing: loading every body
+is about 10K tokens. It becomes the right mechanism as the store grows.
+
+### First run
+
+`src/Memory/` does not exist in a fresh clone. The first thing a user does is point
+Jarvis at an exported memory folder, by setting `external_memory` in `.env` (it
+defaults to the Downloads folder) and running:
+
+```
+uv run python -m src.service.memory
+```
+
+Every `.md` under that folder is classified by Gemini into a tier, a kebab-case name,
+and a one-line description, then written to `src/Memory/{tier}/{name}.md` with
+`description` and `updated` frontmatter. The run also creates `links.json` with empty
+placeholders and an empty `prompts.json`.
+
+`updated` is always the date of the import. An export that carries its own date does
+not keep it. Re-running overwrites the files it writes, so a hand-edited memory file
+is replaced on the next import. Both are known gaps, not intended behavior.
+
 
 ### Rules for editing memory
 
@@ -66,11 +130,12 @@ Files use `[[relative/path]]` wiki-style links to reference each other, for exam
 
 ## Vaults
 
-`src/links.json` and `src/prompts.json` are flat key to value maps, not nested objects.
+`src/Memory/links.json` and `src/Memory/prompts.json` are flat key to value maps, not
+nested objects.
 
 A prompt template may contain `{{slot}}` placeholders. Two kinds:
 
-- Vault slots resolve from `src/links.json`, for example `{{sherlock_demo}}`.
+- Vault slots resolve from `src/Memory/links.json`, for example `{{sherlock_demo}}`.
 - Runtime slots come from the utterance, for example `{{topic}}`.
 
 ## Architecture
@@ -103,6 +168,12 @@ is the boundary, not "is this a question."
 
 `compose` covers both rewriting a selection and writing from scratch. The only
 difference is whether a selection exists, so they should not be separate labels.
+
+Both compose and act reach memory through `src/service/memory.py`. What each passes as
+the retrieval query is decided when that node is built, not by the retrieval layer.
+Compose may call memory as a tool rather than resolving it before its first call; the
+one-call budget in the latency section is about the model round trip, not about how
+many local reads precede it.
 
 `act` is one agent with a tool registry, built like Claude Code: the model's tool
 choice is the step, the loop repeats until it stops calling tools. Subagents are a
@@ -158,7 +229,7 @@ and reviews the whole session, writing anything worth keeping to `src/Memory/`.
 
 ## Style
 
-Pratyush's own rules live in `src/Memory/preferences.md`. The short version, also
+Pratyush's own rules live in `src/Memory/preference/`. The short version, also
 worth applying to your own output and code:
 
 - Direct. Low tolerance for padding, caveats, filler phrasing.
