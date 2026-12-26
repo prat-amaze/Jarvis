@@ -2,7 +2,7 @@ import threading
 import time
 from deepgram import DeepgramClient
 from deepgram.core.events import EventType
-from src.service.config import settings
+from config import settings
 
 # Load .env settings and initialize the Deepgram SDK client once
 dg = DeepgramClient(api_key=settings.deepgram_api_key)

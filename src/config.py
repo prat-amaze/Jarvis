@@ -4,7 +4,7 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class Settings(BaseSettings):
@@ -21,6 +21,8 @@ class Settings(BaseSettings):
 
     # Trigger
     hotkey: str = "right ctrl"
+    # One-shot key that approves an irreversible command during an act session.
+    approval_hotkey: str = "right alt"
     max_utterance_seconds: int = 120
 
     # Deepgram
@@ -47,6 +49,10 @@ class Settings(BaseSettings):
     restore_delay_ms: int = 300
 
     # History
+    # The router's window. The router only needs enough to tell an elliptical
+    # follow-up apart, so this is deliberately much smaller than the executor's.
+    router_history_turns: int = 2
+    # The executor's window: the act loop's session context.
     history_size: int = 20
 
 

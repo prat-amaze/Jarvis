@@ -1,7 +1,7 @@
 import threading
 import keyboard
 
-from src.service.config import load_settings
+from config import settings
 
 
 class PushToTalkTrigger:
@@ -52,6 +52,43 @@ class PushToTalkTrigger:
         self._pressed.clear()
 
 
+class ApprovalHotkey:
+    """Listens for a one-shot approval key and exposes what was pressed.
+
+    Separate from the push-to-talk trigger on purpose. The transcript is the same
+    ASR that mishears, so a spoken "yes" must not be able to approve a git push.
+    A dedicated key is a channel the model cannot hallucinate.
+    """
+
+    def __init__(self, hotkey: str) -> None:
+        self._hotkey = hotkey
+        self._pressed = threading.Event()
+
+    def start(self) -> None:
+        """Starts the background OS keyboard listener."""
+        keyboard.on_press_key(self._hotkey, self._on_press)
+
+    def _on_press(self, _event) -> None:
+        """Runs on keyboard's background thread whenever the key goes down."""
+        self._pressed.set()
+
+    def wait_for_approval(self) -> bool:
+        """Freezes until the approval key is pressed, then clears for the next ask."""
+        self._pressed.wait()
+        self._pressed.clear()
+        return True
+
+    def was_pressed(self) -> bool:
+        """True if the key was pressed since the last check, without blocking."""
+        pressed = self._pressed.is_set()
+        if pressed:
+            self._pressed.clear()
+        return pressed
+
+
 # The one shared trigger. The keyboard library fires once per key press, so
 # main and the graph nodes have to read the same instance.
-trigger = PushToTalkTrigger(load_settings().hotkey)
+trigger = PushToTalkTrigger(settings.hotkey)
+
+# The one shared approval key, read by tools that need a human before they write.
+approval = ApprovalHotkey(settings.approval_hotkey)

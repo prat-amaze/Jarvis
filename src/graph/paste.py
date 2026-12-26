@@ -4,8 +4,8 @@ import time
 import keyboard
 import pyperclip
 
-from src.graph.state import JarvisState
-from src.service.config import settings
+from config import settings
+from graph.state import JarvisState
 
 
 def paste(state: JarvisState) -> JarvisState:

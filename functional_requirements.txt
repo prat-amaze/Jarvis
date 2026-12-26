@@ -2,20 +2,23 @@ Better Wispr Flow
     STT Dictation & Rewrite Engine: Capture speech to text, clean filler words, and rewrite/draft emails, messages, answers, or prompts.
     Active Window & Selection Capture: Read the focused app name and any highlighted text before running a voice command so edits stay grounded.
     Intent & Mode Router: Separate dictation, drafting, vault lookup, web search, form filling, and shell-open actions so modes do not collide.
+    Prompt Compiler: Assemble task instructions, vault links, constraints, and preferred examples into ready-to-paste prompts.
 
 Memory
+    Setup includes extracting memory from claude and chatgpt and giving their path to Jarvis which would create initial Memory including profile.md and index.md, links.json and prompts.json
     JSON Link & Prompt Vault: Store exact URLs (LinkedIn, Calendly, portfolio) and reusable prompt templates with deterministic lookup.
-    Cold-Start Style Extractor: Generate an initial profile.md on startup if file does not exists with handful of initial placeholders
+    # Cold-Start Style Extractor: Generate an initial profile.md on startup if file does not exists with handful of initial placeholders
     Edit-Diff Preference Learning: Compare AI drafts against final user edits and propose durable rules after repeated patterns.
-    Scoped Style Overrides: Apply different tone, length, and formatting rules per channel (email, chat, prompt) and audience.
+    # Scoped Style Overrides: Apply different tone, length, and formatting rules per channel (email, chat, prompt) and audience.
     Voice-Triggered Memory Writes: Save explicit preferences on command into a local MEMORY.md file.
     Session Working Context: Track short-lived task state (active topic, recent recipients) separately from permanent memory.
 
 Assistant
     Safe Shell Opener: Run allowlisted commands to open files, folders, or apps, with confirmation for anything outside the allowlist.
-    Grounded Web Search: Fetch current facts or links on request and paste concise summaries with source URLs.
-    Prompt Compiler: Assemble task instructions, vault links, constraints, and preferred examples into ready-to-paste prompts.
-    Voice-Guided Browser Form Filler: Trigger via button/hotkey and speak instructions to fill fields on the open webpage one by one (using vault data and memory where relevant, with confirmation before submit).
+    Grounded Web Search: Fetch current facts or links on request and paste concise summaries with source URLs.    
+    plan day
+    # Voice-Guided Browser Form Filler: Trigger via button/hotkey and speak instructions to fill fields on the open webpage one by one (using vault data and memory where relevant, with confirmation before submit).
+
 
 Miscellaneous
     Conflict & Staleness Checks: Flag outdated links, role titles, or contradictory rules before pasting.

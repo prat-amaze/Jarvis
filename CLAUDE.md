@@ -19,7 +19,7 @@ Application code:
 | `src/graph/graph.py` | Builds the graph. One file per node |
 | `src/graph/paste.py` | Pastes the transcript at the cursor |
 | `src/service/stt.py` | Deepgram streaming client |
-| `src/service/hotkey.py` | Global hotkey listener |
+| `src/service/hotkey.py` | Global hotkey listener, push-to-talk plus approval |
 | `src/service/overlay.py` | Win32 layered window that plays the listening GIF |
 | `src/service/config.py` | Settings from `.env` |
 
@@ -87,44 +87,69 @@ key press, so two instances would never see each other's release.
 
 No checkpointer yet.
 
-### Routing and supervision
+### Routing and the act loop
 
-Not built yet. Two tiers are planned:
-
-- **Router**, one label and one LLM call, handles the common case: one intent, one node.
-- **Supervisor**, a loop, handles compositions needing several sources. Searching a
-  startup and then drafting its founder a LinkedIn message needs the search result
-  before it can pick the next step.
-
-The router decides which tier a task needs. How the two relate is TBD.
-
-A supervisor should not emit a DAG up front and execute it deterministically. You
-cannot know who a startup's founder is before the search returns, so an up-front plan
-has to guess or invent a templating language for later steps. Keep the plan in state
-and let the supervisor revise it each iteration instead, same auditability, no
-up-front guessing. Steps that repeat often still deserve fixed subgraphs the
-supervisor calls as one tool.
-
-Latency is the constraint. This is push-to-talk and the user is waiting, so the
-single-intent path stays at one LLM call.
-
-### Router labels
-
-Proposed, not built:
+Three labels, one LLM call, no supervisor tier above the loop:
 
 | Label | Meaning | Does |
 |---|---|---|
 | `dictation` | The transcript is the payload | Paste it verbatim |
 | `compose` | The transcript is an instruction to write | Paste generated text |
-| `answer` | The transcript is a question | Paste the answer |
-| `act` | The transcript is a command to the machine | Do the thing |
-| `supervise` | The task is too complex for one node | Hand to the supervisor |
+| `act` | The transcript needs a tool the loop owns | Run the agent loop |
+
+`answer` is not a label. A question either needs no tool, which is `compose`, or it
+needs one, which is `act`. "Can this be produced from what is already in context"
+is the boundary, not "is this a question."
 
 `compose` covers both rewriting a selection and writing from scratch. The only
 difference is whether a selection exists, so they should not be separate labels.
 
-Fallback on a low-confidence router is `dictation`, the only label with no side
-effects beyond pasting what the user just spoke.
+`act` is one agent with a tool registry, built like Claude Code: the model's tool
+choice is the step, the loop repeats until it stops calling tools. Subagents are a
+tool inside that registry, not a layer above it. A subtask becomes a subagent when
+it needs its own permission scope, its schemas are too large to keep resident, or
+its intermediate output would flood the parent's context. Google Workspace is all
+three. Web search is not, so it starts as a plain tool and is promoted only if it
+earns it.
+
+The router also runs before an act session starts. While a session is active, an
+incoming transcript is the next turn of that session, not a new routing decision.
+This is what keeps "which startup?" followed by "Anthropic" from being classified
+as dictation.
+
+### Latency and efficiency
+
+Two budgets, not one. dictation and compose stay at one LLM call and paste within
+about a second. act is allowed multiple loop turns because the user can leave the
+keyboard once they stop talking, and the paste lands wherever the cursor is when
+the loop finishes.
+
+- Prompt caching on the stable prefix: system prompt plus tool schemas plus the
+  bounded history window. Measured 400ms warm against 2.7s cold, and cold after
+  idle is the worst place for the slowest response. Tool schemas must be
+  byte-stable, no per-turn state injected into the prefix or the cache misses.
+- Bounded history. Two windows, because two different consumers need different
+  amounts. The router gets `router_history_turns`, a couple of turns, enough to
+  place an elliptical follow-up and no more. The executor gets `history_size`,
+  the act loop's session context. Every write to history goes through
+  `trim_history`, or the bound is only on paper.
+- Lazy tool loading for large servers, the way Claude Code defers MCP tools.
+- Parallel tool calls in one turn. Free, it is an API property, and it is the
+  whole fan-out story.
+- Model tiering only if a measurement says so. Fast small model for tool
+  selection, larger model for compose.
+
+### Approvals
+
+Jarvis is interactive, so destructive tools ask before they run. The approval
+channel is a separate hotkey, not the transcript, because a misheard "yes" must
+not be able to approve a git push. For irreversible operations, push and delete,
+the tool reads back the exact command and waits for the approval hotkey. Reads are
+never gated.
+
+Fallback on a low-confidence router is `dictation`. This is known-unsafe: it pastes
+the literal sentence into whatever window has focus. The fix is a clarify step,
+which does not exist yet. Flagged, not fixed.
 
 ### Memory node
 

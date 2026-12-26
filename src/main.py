@@ -3,11 +3,11 @@ from pathlib import Path
 
 import sounddevice as sd
 
-from src.graph.graph import build_graph
-from src.service.config import settings
-from src.service.hotkey import trigger
-from src.service.overlay import ListeningOverlay, load_gif_frames
-from src.service.stt import LiveTranscriber
+from config import settings
+from graph.graph import build_graph
+from service.hotkey import trigger
+from service.overlay import ListeningOverlay, load_gif_frames
+from service.stt import LiveTranscriber
 
 
 def run() -> None:
