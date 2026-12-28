@@ -3,6 +3,7 @@ import time
 from deepgram import DeepgramClient
 from deepgram.core.events import EventType
 from config import settings
+from graph.paste import vault_key_terms
 
 # Load .env settings and initialize the Deepgram SDK client once
 dg = DeepgramClient(api_key=settings.deepgram_api_key)
@@ -36,7 +37,7 @@ class LiveTranscriber:
             channels="1",
             smart_format="true",
             interim_results="true",
-            keyterm=list(settings.keyterms),
+            keyterm=list(settings.keyterms) + vault_key_terms(),
         )
 
         # Manually enter the context manager so the connection stays open

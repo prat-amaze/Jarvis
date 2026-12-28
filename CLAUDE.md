@@ -153,13 +153,7 @@ behavior.
 ## Vaults
 
 `vault/links.json` and `vault/prompts.json` are flat key to value maps, not
-nested objects.
-
-A prompt template may contain `{{slot}}` placeholders. Two kinds:
-
-- Vault slots resolve from `vault/links.json`, for example `{{sherlock_demo}}`.
-- Runtime slots come from the utterance, for example `{{topic}}`.
-
+nested objects. Values are substituted whole
 ## Architecture
 
 ### The graph

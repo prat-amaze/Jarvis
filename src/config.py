@@ -36,12 +36,6 @@ class Settings(BaseSettings):
     target_rate: int = 16000
     keyterms: tuple[str, ...] = (
         "Jarvis",
-        "LangGraph",
-        "LangChain",
-        "ChromaDB",
-        "FastAPI",
-        "Databricks",
-        "RAG",
     )
 
     # Paste
