@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None
 
     # Trigger
-    hotkey: str = "right alt"
+    hotkey: str = "alt"
     # One-shot key that approves an irreversible command during an act session.
     approval_hotkey: str = "right shift"
     max_utterance_seconds: int = 120
@@ -56,8 +56,6 @@ class Settings(BaseSettings):
     # The executor's window: the act loop's session context.
     history_size: int = 20
 
-    # Path to the exported memory folder to import from on first run.
-    external_memory: Path = Path(r"C:\Users\praty\Downloads\Memory")
 
 
 def load_settings() -> Settings:

@@ -1,6 +1,7 @@
 """Tests for the compose node and the graph wiring that routes to it."""
 
 import pytest
+from langchain_core.messages import AIMessage
 
 import graph.compose as compose_module
 import graph.paste as paste_module
@@ -8,21 +9,32 @@ from graph.compose import compose
 from graph.graph import build_graph
 
 
-class FakeResponse:
-    def __init__(self, text):
-        self.text = text
-
-
 class FakeLLM:
-    """Stands in for the Gemini client, recording the prompt it was given."""
+    """Stands in for the Gemini client, recording the prompt it was given.
 
-    def __init__(self, text="COMPOSED TEXT"):
+    Returns a script of messages so a turn can ask for memory before it answers.
+    """
+
+    def __init__(self, script=None, text="COMPOSED TEXT"):
         self.text = text
+        self.script = list(script) if script else None
         self.calls = []
+
+    def bind_tools(self, tools, **kwargs):
+        return self
 
     def invoke(self, messages):
         self.calls.append(messages)
-        return FakeResponse(self.text)
+        if self.script:
+            return self.script.pop(0)
+        return AIMessage(content=self.text)
+
+
+def _tool_call(name="read_memory", args=None, call_id="call-1"):
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": name, "args": args or {"keys": ["project/sherlock"]}, "id": call_id, "type": "tool_call"}],
+    )
 
 
 class FakeAnswer:
@@ -51,7 +63,9 @@ class FakeRouterClient:
 
 @pytest.fixture
 def fake_llm(monkeypatch):
+    """Replaces the model the compose node calls with one that records its prompts."""
     llm = FakeLLM()
+    monkeypatch.setattr(compose_module, "model_with_tools", llm)
     monkeypatch.setattr(compose_module, "llm", llm)
     return llm
 
@@ -65,8 +79,14 @@ def fake_router(monkeypatch):
     return client
 
 
+def _messages(state):
+    return state.get("messages", [])
+
+
 def test_compose_returns_the_generated_text(fake_llm):
-    assert compose({"transcript": "write an email"}) == {"final_text": "COMPOSED TEXT"}
+    state = compose({"transcript": "write an email"})
+    assert "final_text" not in state  # compose no longer sets it, finish does
+    assert _messages(state)[-1].text == "COMPOSED TEXT"
 
 
 def test_compose_ignores_an_empty_transcript(fake_llm):
@@ -79,58 +99,82 @@ def test_compose_ignores_a_missing_transcript(fake_llm):
     assert fake_llm.calls == []
 
 
-def test_compose_skips_the_model_when_the_output_is_empty(monkeypatch):
-    monkeypatch.setattr(compose_module, "llm", FakeLLM(text="   "))
-    assert compose({"transcript": "write an email"}) == {}
-
-
 def test_compose_passes_the_transcript_as_the_instruction(fake_llm):
     compose({"transcript": "write an email to my manager"})
-    prompt = fake_llm.calls[0][1].content
-    assert "Instruction:\nwrite an email to my manager" in prompt
+    assert "Instruction:\nwrite an email to my manager" in fake_llm.calls[0][1].content
 
 
 def test_compose_includes_the_selection_when_there_is_one(fake_llm):
     compose({"transcript": "make it shorter", "selection": "the long original text"})
-    prompt = fake_llm.calls[0][1].content
-    assert "Selected text:\nthe long original text" in prompt
+    assert "Selected text:\nthe long original text" in fake_llm.calls[0][1].content
 
 
 def test_compose_omits_the_selection_block_when_there_is_none(fake_llm):
     compose({"transcript": "write an email", "selection": ""})
-    prompt = fake_llm.calls[0][1].content
-    assert "Selected text:" not in prompt
+    assert "Selected text:" not in fake_llm.calls[0][1].content
 
 
-def test_compose_omits_the_selection_block_when_the_key_is_missing(fake_llm):
+def test_compose_puts_the_memory_prefix_in_the_system_message(fake_llm):
     compose({"transcript": "write an email"})
-    prompt = fake_llm.calls[0][1].content
-    assert "Selected text:" not in prompt
+    system = fake_llm.calls[0][0].content
+    assert "## Memory index" in system
+    assert "read_memory on at most" in system
 
 
-def test_compose_searches_memory_with_the_selection_and_the_transcript(fake_llm, monkeypatch):
-    queries = []
-
-    def fake_context(query, root=None):
-        queries.append(query)
-        return "CONTEXT"
-
-    monkeypatch.setattr(compose_module, "build_memory_context", fake_context)
-    compose({"transcript": "write an email", "selection": "the old text"})
-
-    assert queries == ["the old text\nwrite an email"]
+def test_compose_records_the_model_turn(fake_llm):
+    state = compose({"transcript": "write an email"})
+    assert state["model_turns"] == 1
 
 
-def test_compose_includes_the_memory_context(fake_llm, monkeypatch):
-    monkeypatch.setattr(compose_module, "build_memory_context", lambda query, root=None: "CONTEXT")
-    compose({"transcript": "write an email"})
-    assert "Context:\nCONTEXT" in fake_llm.calls[0][1].content
+def test_compose_sends_a_nudge_once_the_budget_is_spent(monkeypatch):
+    from langchain_core.messages import ToolMessage
+    from langgraph.graph.message import add_messages
+
+    from graph.compose import should_continue
+
+    llm = FakeLLM(script=[_tool_call(call_id="call-1"), _tool_call(call_id="call-2"), AIMessage(content="ANSWER")])
+    monkeypatch.setattr(compose_module, "model_with_tools", llm)
+    monkeypatch.setattr(compose_module, "llm", llm)
+
+    state = {"transcript": "write an email"}
+    for call_id in ("call-1", "call-2"):
+        state = {**state, **compose(state)}
+        if should_continue(state) != "tools":
+            break
+        tool_result = ToolMessage(content="TOOL RESULT", tool_call_id=call_id)
+        state = {**state, "messages": add_messages(state["messages"], [tool_result])}
+    else:
+        state = {**state, **compose(state)}
+
+    nudges = [m for m in _messages(state) if m.type == "human"]
+    assert any("do not call read_memory again" in m.content for m in nudges)
+    # The nudge restates the instruction, which by then is behind the tool results.
+    assert any("Instruction:\nwrite an email" in m.content for m in nudges)
 
 
-def test_compose_leaves_out_the_context_when_there_is_none(fake_llm, monkeypatch):
-    monkeypatch.setattr(compose_module, "build_memory_context", lambda query, root=None: "")
-    compose({"transcript": "write an email"})
-    assert "Context:" not in fake_llm.calls[0][1].content
+def test_should_continue_goes_to_the_tools_while_the_model_asks(monkeypatch):
+    from graph.compose import should_continue
+
+    llm = FakeLLM(script=[_tool_call()])
+    monkeypatch.setattr(compose_module, "model_with_tools", llm)
+    monkeypatch.setattr(compose_module, "llm", llm)
+
+    state = compose({"transcript": "write an email"})
+    assert should_continue(state) == "tools"
+
+
+def test_should_continue_stops_when_the_model_answers(fake_llm):
+    from graph.compose import should_continue
+
+    state = compose({"transcript": "write an email"})
+    assert should_continue(state) == "end"
+
+
+def test_finish_reads_the_text_off_the_last_message(fake_llm):
+    from graph.compose import finish
+
+    state = compose({"transcript": "write an email"})
+    assert finish(state)["final_text"] == "COMPOSED TEXT"
 
 
 def test_paste_prefers_final_text_over_the_transcript(fake_clipboard):

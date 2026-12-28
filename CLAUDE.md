@@ -7,8 +7,11 @@ Full feature list: `functional_requirements.txt`.
 
 ## Current state
 
-Push-to-talk dictation works end to end. Hold right ctrl, speak, release: Deepgram
+Push-to-talk dictation works end to end. Hold alt, speak, release: Deepgram
 transcribes you and the text is pasted at your cursor.
+
+Compose works end to end as well: the router picks it, the model reads memory
+through a tool, and the finished text is pasted at the cursor.
 
 Application code:
 
@@ -17,106 +20,125 @@ Application code:
 | `src/main.py` | Entry point. Owns the capture loop, then invokes the graph |
 | `src/graph/state.py` | `JarvisState`, the shared state pool passed between nodes |
 | `src/graph/graph.py` | Builds the graph. One file per node |
+| `src/graph/router.py` | Picks dictation, compose, or act |
+| `src/graph/compose.py` | The compose node, its tool loop, and the memory budget |
+| `src/graph/memory_tools.py` | The memory index, the always-on prefix, the `read_memory` tool |
 | `src/graph/paste.py` | Pastes the transcript at the cursor |
 | `src/service/stt.py` | Deepgram streaming client |
 | `src/service/hotkey.py` | Global hotkey listener, push-to-talk plus approval |
 | `src/service/overlay.py` | Win32 layered window that plays the listening GIF |
-| `src/service/memory.py` | Creates the memory store: tiers, vaults |
-| `src/service/index.py` | The BM25 index over that store, and retrieval |
+| `src/service/selection.py` | Reads the highlighted text via a clipboard round trip |
+| `src/memory/memory_schema.py` | Tiers, output models, and the prompts for the memory writer |
+| `src/memory/memory_llm.py` | The route and merge calls the memory writer makes |
+| `src/memory/memory_files.py` | MemoryFile to and from markdown, and the index writer |
+| `src/memory/memory_writer.py` | Wiring: feed exported files through route, merge, apply |
+| `src/memory/vault_creation.py` | Creates the link and prompt vaults |
 | `src/config.py` | Settings from `.env` |
 
-Data layer, gitignored, created by `memory.py` on first run:
+Data layer, gitignored, created by the memory writer:
 
 | Path | Purpose |
 |---|---|
-| `src/Memory/user/` | Who he is. Always in context, never retrieved |
-| `src/Memory/preference/` | How he wants to be answered. Always in context, never retrieved |
-| `src/Memory/project/` | One file per project or topic. Retrieved by BM25 |
-| `src/Memory/activity/` | One file per activity or event. Retrieved by BM25 |
-| `src/Memory/links.json` | Flat key to URL. The link vault |
-| `src/Memory/prompts.json` | Flat key to prompt template |
+| `Memory/profile/` | Who he is. Always in context, never retrieved |
+| `Memory/preference/` | How he wants to be answered. Always in context, never retrieved |
+| `Memory/project/` | One file per project or topic. Retrieved by tool |
+| `Memory/index.md` | One row per file: key, description, aliases |
+| `vault/links.json` | Flat key to URL. The link vault |
+| `vault/prompts.json` | Flat key to prompt template |
 
 ## Memory model
 
-`src/Memory/` holds one markdown file per topic. **The folder a file sits in is its
+`Memory/` holds one markdown file per topic. **The folder a file sits in is its
 tier**, and the tier decides how the file is used. The filename is the memory's name.
-The frontmatter carries `description` and `updated`.
+The frontmatter carries `description`, `aliases`, and `updated`.
 
 ```
-src/Memory/
-  user/             always in context
-    user-profile.md
+Memory/
+  profile/          always in context
+    profile.md
   preference/       always in context
-    communication-and-response-style.md
+    preferences.md
   project/          retrieved only
     sherlock.md
     job-search.md
-  activity/         retrieved only
-    interview-with-acme.md
+    about.md
 ```
 
 Why folder-as-tier rather than a `type:` field: the tier cannot go missing or
 disagree with itself, and a plain exported folder that declares no type still sorts
 correctly. The tier is chosen per file at import time, not by filename.
 
-The `description` is what retrieval matches against. It is not a summary for humans,
-write it so it reads well when a single line from it is shown next to a query. Keep it
-one line, and lead with the subject: "Pratyush's X" is a wasted prefix, since a term in
-more than half the files scores zero IDF.
+The `description` is what the index shows next to a key. It is not a summary for
+humans, write it so it reads well when a single line from it is shown next to a
+query. Keep it one line, and lead with the subject: "Pratyush's X" is a wasted
+prefix, since a term in more than half the files scores zero IDF.
+
+The `aliases` are the other names the user might say for the subject. The writer
+reuses an existing file when a description or an alias covers the subject.
 
 Two lifetimes, and the split matters:
 
-- **Permanent**, in `src/Memory/`. Facts and preferences that outlive the task.
-- **Session**, not in `src/Memory/`. Current topic, people in the thread, in-flight state.
+- **Permanent**, in `Memory/`. Facts and preferences that outlive the task.
+- **Session**, not in `Memory/`. Current topic, people in the thread, in-flight state.
 
 Do not write session state to a memory file. Anything true only for the current
 conversation belongs in session context.
 
-Files use `[[relative/path]]` wiki-style links to reference each other, for example
-`[[project/sherlock]]` from `user/user-profile.md`.
+### Writing memory
+
+The writer is three calls, all through Gemini, on exported `.md` files:
+
+1. **Route.** Extract durable facts from one exported file and send each to exactly
+   one target file. Reuse a name from the index when its description or aliases
+   cover the subject. Create a new name only when none does.
+2. **Merge.** Write the complete final content of every file that changed. The
+   output replaces the file, so a line left out is deleted. Duplicates are kept
+   once, a contradicting fact replaces the older one, and every dropped or merged
+   line is reported with a reason.
+3. **Apply.** Check the merge output against what is on disk, then write it.
+   Nothing is written if any check fails.
+
+The writer keeps the file it read in `done.txt`, so a rerun skips it. A failed
+file is not marked done, so a rerun retries it. `removed_log.txt` records every
+removed line.
+
+A file holds at most 25 lines. The profile and preference files are never split.
+The project tier condenses first, then splits by subtopic if it is still over.
 
 ### Retrieval
 
-Designed, not built. `src/service/index.py` today only parses the frontmatter and
-loads every file; there is no ranking and no `search` yet. The design is:
+Retrieval is a tool, not a pre-fetch. `read_memory` takes up to three keys copied
+from the index and returns the body of each file. The model decides what to read,
+so it pays for context only when the request needs it.
 
-BM25 over three fields, weights name 3, description 3, body 1, with per-field length
-normalization. This mirrors Claude Code's own memory search, so the exported files
-keep working. A term in the name or description counts triple the same term buried in
-a body, which is what lets a one-line description carry a whole file.
+Two files are always in context instead: `profile/profile` and
+`preference/preferences`. They are in the system message on every request, so
+they are dropped from the index the model sees and refused by `read_memory`. The
+model never spends a round trip re-reading what it already has.
 
-Tokenization lowercases, drops stopwords, and strips a conservative set of suffixes so
-word forms collapse (`move`/`moving`, `apartment`/`apartments`, `build`/`building`).
-Terms in more than half the files are dropped as noise rather than scored.
-
-`search` ranks the `project` and `activity` tiers. `user` and `preference` are always
-in context, so ranking them would only let a profile that mentions a word outrank the
-file about it.
-
-The index is built at startup and lives in memory. There is no index file on disk, so
-there is nothing to go stale. Writing a memory file rebuilds that file's postings.
-
-At this size, around a dozen files, ranking is not load-bearing: loading every body
-is about 10K tokens. It becomes the right mechanism as the store grows.
+The index is rewritten from the files on disk after every write, so there is
+nothing to go stale. It is also the input the writer's route and merge prompts
+read, which is why it stays complete on disk and is filtered only at read time.
+Two consumers, two views of one source of truth.
 
 ### First run
 
-`src/Memory/` does not exist in a fresh clone. The first thing a user does is point
-Jarvis at an exported memory folder, by setting `external_memory` in `.env` (it
-defaults to the Downloads folder) and running:
+`Memory/` does not exist in a fresh clone. Point the writer at an exported memory
+folder and run:
 
 ```
-uv run python -m src.service.memory
+uv run python -m src.memory.memory_writer
 ```
 
-Every `.md` under that folder is classified by Gemini into a tier, a kebab-case name,
-and a one-line description, then written to `src/Memory/{tier}/{name}.md` with
-`description` and `updated` frontmatter. The run also creates `links.json` with empty
-placeholders and an empty `prompts.json`.
+Every `.md` under that folder is classified by Gemini into a tier, a kebab-case
+name, and a one-line description, then written to `Memory/{tier}/{name}.md` with
+`description`, `aliases`, and `updated` frontmatter. The run also creates
+`vault/links.json` with empty placeholders and an empty `vault/prompts.json`.
 
-`updated` is always the date of the import. An export that carries its own date does
-not keep it. Re-running overwrites the files it writes, so a hand-edited memory file
-is replaced on the next import. Both are known gaps, not intended behavior.
+`updated` is always the date of the import. An export that carries its own date
+does not keep it. Re-running overwrites the files it writes, so a hand-edited
+memory file is replaced on the next import. Both are known gaps, not intended
+behavior.
 
 
 ### Rules for editing memory
@@ -130,12 +152,12 @@ is replaced on the next import. Both are known gaps, not intended behavior.
 
 ## Vaults
 
-`src/Memory/links.json` and `src/Memory/prompts.json` are flat key to value maps, not
+`vault/links.json` and `vault/prompts.json` are flat key to value maps, not
 nested objects.
 
 A prompt template may contain `{{slot}}` placeholders. Two kinds:
 
-- Vault slots resolve from `src/Memory/links.json`, for example `{{sherlock_demo}}`.
+- Vault slots resolve from `vault/links.json`, for example `{{sherlock_demo}}`.
 - Runtime slots come from the utterance, for example `{{topic}}`.
 
 ## Architecture
@@ -149,6 +171,10 @@ State holds information only, never live objects. Shared services are module-lev
 singletons that nodes import directly: `settings` in `config.py`, `trigger` in
 `hotkey.py`. The trigger must be shared because the keyboard library fires once per
 key press, so two instances would never see each other's release.
+
+`messages` is the conversation, reduced by `add_messages`. It is the source of truth
+for a turn's history, so recent turns are sliced from it rather than kept in a
+second list.
 
 No checkpointer yet.
 
@@ -169,11 +195,9 @@ is the boundary, not "is this a question."
 `compose` covers both rewriting a selection and writing from scratch. The only
 difference is whether a selection exists, so they should not be separate labels.
 
-Both compose and act reach memory through `src/service/memory.py`. What each passes as
-the retrieval query is decided when that node is built, not by the retrieval layer.
-Compose may call memory as a tool rather than resolving it before its first call; the
-one-call budget in the latency section is about the model round trip, not about how
-many local reads precede it.
+Compose reaches memory through the `read_memory` tool in `src/graph/memory_tools.py`,
+not by resolving context before the first call. The retrieval query is whatever the
+model decides it needs.
 
 `act` is one agent with a tool registry, built like Claude Code: the model's tool
 choice is the step, the loop repeats until it stops calling tools. Subagents are a
@@ -188,22 +212,42 @@ incoming transcript is the next turn of that session, not a new routing decision
 This is what keeps "which startup?" followed by "Anthropic" from being classified
 as dictation.
 
+### The compose loop
+
+Compose is a cycle in the graph, not a Python loop:
+
+```
+compose -> memory_tools -> compose -> ... -> finish -> paste
+```
+
+`compose` takes one model turn. `should_continue` sends the turn to the tools while
+the model is still asking for them, and to `finish` once it stops. `finish` reads
+the last message and sets `final_text` for the paste node.
+
+The tools are bound on every turn, so the cached prefix never changes. Ending the
+reading is the job of a nudge, not of the binding. The system prompt states the
+budget, and once it is spent the nudge goes out as a human message that restates
+the instruction, because by then it is several turns up the history, behind the
+tool results.
+
+The budget is soft. A model that ignores the nudge would loop forever, so there is
+a hard cap as well, and the last permitted turn runs with no tools bound.
+
 ### Latency and efficiency
 
-Two budgets, not one. dictation and compose stay at one LLM call and paste within
-about a second. act is allowed multiple loop turns because the user can leave the
-keyboard once they stop talking, and the paste lands wherever the cursor is when
-the loop finishes.
+Two budgets, not one. dictation is one LLM call, the router, and it pastes within
+about a second. compose is one LLM call more for every memory read, so a turn that
+reads memory takes two or three model calls instead of one. act is allowed multiple
+loop turns because the user can leave the keyboard once they stop talking, and the
+paste lands wherever the cursor is when the loop finishes.
 
-- Prompt caching on the stable prefix: system prompt plus tool schemas plus the
-  bounded history window. Measured 400ms warm against 2.7s cold, and cold after
-  idle is the worst place for the slowest response. Tool schemas must be
-  byte-stable, no per-turn state injected into the prefix or the cache misses.
-- Bounded history. Two windows, because two different consumers need different
-  amounts. The router gets `router_history_turns`, a couple of turns, enough to
-  place an elliptical follow-up and no more. The executor gets `history_size`,
-  the act loop's session context. Every write to history goes through
-  `trim_history`, or the bound is only on paper.
+- Prompt caching on the stable prefix: system prompt plus tool schemas. Measured
+  400ms warm against 2.7s cold, and cold after idle is the worst place for the
+  slowest response. Tool schemas must be byte-stable, no per-turn state injected
+  into the prefix or the cache misses. This is why the tools stay bound on every
+  turn and the nudge is a message rather than a change to the request config.
+- Bounded history. Recent turns are sliced from `messages` when a consumer needs
+  them, so the bound is enforced where the read happens.
 - Lazy tool loading for large servers, the way Claude Code defers MCP tools.
 - Parallel tool calls in one turn. Free, it is an API property, and it is the
   whole fan-out story.
@@ -225,20 +269,7 @@ which does not exist yet. Flagged, not fixed.
 ### Memory node
 
 Memory is not a router label. It is a final node that runs after the task completes
-and reviews the whole session, writing anything worth keeping to `src/Memory/`.
-
-## Style
-
-Pratyush's own rules live in `src/Memory/preference/`. The short version, also
-worth applying to your own output and code:
-
-- Direct. Low tolerance for padding, caveats, filler phrasing.
-- Concise and high-signal.
-- **No em-dashes. Use commas.**
-- Casual but intellectually engaged.
-- He asks for confirmation before code is written or tools are used, to avoid token spend.
-- Wants to be grilled on technical topics, calibrated to AI engineering depth rather than
-  traditional backend engineering depth.
+and reviews the whole session, writing anything worth keeping to `Memory/`.
 
 ## Conventions
 
@@ -257,3 +288,5 @@ worth applying to your own output and code:
   unprompted.
 - Do not add placeholder sections or scaffolding that was not requested. If a field is
   unknown, leave it absent rather than writing a TODO.
+- Build with the incremental-co-building skill: one layer at a time, leaves before
+  dependents, and stop after every step for review.

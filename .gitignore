@@ -15,6 +15,9 @@ wheels/
 # Secrets
 .env
 
-src/Memory
+/Memory
+/vault
 src/links.json
 src/prompts.json
+done.txt
+removed_log.txt
