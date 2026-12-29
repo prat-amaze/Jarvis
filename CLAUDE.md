@@ -3,12 +3,13 @@
 A Windows desktop voice assistant. Speaks to you, understands what you meant in the
 context of what you are currently doing, and acts on it.
 
-Full feature list: `functional_requirements.txt`.
+Full feature list: `project_docs/functional_requirements.txt`.
 
 ## Current state
 
-Push-to-talk dictation works end to end. Hold alt, speak, release: Deepgram
-transcribes you and the text is pasted at your cursor.
+Push-to-talk dictation works end to end. Hold the hotkey (`right ctrl` by default,
+`settings.hotkey`), speak, release: Deepgram transcribes you and the text is
+pasted at your cursor.
 
 Compose works end to end as well: the router picks it, the model reads memory
 through a tool, and the finished text is pasted at the cursor.
@@ -25,6 +26,7 @@ Application code:
 | `src/graph/memory_tools.py` | The memory index, the always-on prefix, the `read_memory` tool |
 | `src/graph/paste.py` | Pastes the transcript at the cursor, resolving vault references |
 | `src/service/stt.py` | Deepgram streaming client |
+| `src/service/sd.py` | Mic capture. The callback only enqueues, a consumer thread sends |
 | `src/service/hotkey.py` | Global hotkey listener, push-to-talk plus approval |
 | `src/service/overlay.py` | Win32 layered window that plays the listening GIF |
 | `src/service/selection.py` | Reads the highlighted text via a clipboard round trip |
@@ -179,6 +181,39 @@ second list.
 
 No checkpointer yet.
 
+### Audio capture
+
+`src/service/sd.py` captures, `src/service/stt.py` transcribes. Three rules hold
+the design together.
+
+**The PortAudio callback must never block.** It runs on a real-time thread with a
+deadline, and if it overruns, PortAudio silently discards the audio. A network
+send in the callback was the original bug: words went missing during speech with
+no error raised. So the callback only enqueues, and a consumer thread does the
+sending.
+
+**The Deepgram socket must not stay open while idle.** Deepgram bills per minute
+the socket is open, so there is one socket per session, opened in `start()` and
+closed in `finish()`. Do not add a keep-alive loop to hold it open. Keep-alive
+exists in the SDK to stop an idle socket dying, but it does not reduce billing.
+The mic device is a different case: it stays open between sessions, because
+opening it costs 0.9 to 1.2s and pausing and resuming costs 0ms.
+
+**The order in `main.py` is load-bearing.** `mic.resume()` runs before
+`transcriber.start()`, so audio spoken during the ~1.2s socket connect is held
+and flushed when the socket opens. `mic.drain()` runs before
+`transcriber.finish()`, so the last audio reaches Deepgram before the finalize.
+Swap either pair and the tail of the sentence is lost.
+
+Two counters say what the capture lost, printed every session. `Health.overflows`
+counts PortAudio dropping a block, before this code saw the audio.
+`BlockQueue.dropped` counts a full queue, between capture and the socket. Both
+zero means the audio reached Deepgram whole, so a misheard word is the mic, the
+room, or the model, not the pipeline.
+
+Full reference, including the byte math and the two session-boundary races:
+`project_docs/stt.md`.
+
 ### Routing and the act loop
 
 Three labels, one LLM call, no supervisor tier above the loop:
@@ -280,6 +315,11 @@ and reviews the whole session, writing anything worth keeping to `Memory/`.
 - One file per node in `src/graph/`.
 - Pydantic for typed state, matching the Darwinbox project conventions.
 - `uv` for dependency management, `pydantic` for all state.
+- Tests live in `src/tests/`. Run them with `uv run pytest src/tests -q`, or
+  `uv run python src/tests/run_all.py` for the verbose summary.
+- `project_docs/` holds the written references: `functional_requirements.txt`,
+  `problems.md` (what is broken and what was done about it), and `stt.md` (how
+  audio becomes text).
 
 ## Working agreements
 
@@ -291,3 +331,7 @@ and reviews the whole session, writing anything worth keeping to `Memory/`.
   unknown, leave it absent rather than writing a TODO.
 - Build with the incremental-co-building skill: one layer at a time, leaves before
   dependents, and stop after every step for review.
+- Do not run the whole test suite. Print the command and let him run it and paste the
+  output. Running it yourself burns tokens for no gain.
+- Do not make live Deepgram calls while testing. It bills per minute and a stray
+  replay loop is expensive. Use the fakes in `src/tests/conftest.py`.

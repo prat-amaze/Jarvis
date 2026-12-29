@@ -1,6 +1,7 @@
 """The compose node: writes the text the instruction asks for."""
 from pathlib import Path
 
+import keyboard
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.prebuilt import ToolNode
@@ -20,6 +21,13 @@ TOOL_TURNS = 2
 MAX_TURNS = 6
 
 TOOLS = [read_memory]
+
+# Seconds between keystrokes when typing a text answer. Without this, a whole
+# chunk lands at once and the gap before the next one reads as a stutter; this
+# paces it character by character instead. Costs real time: at this delay, a
+# 1200-char answer adds roughly 1200 * TYPE_DELAY_SECONDS seconds on top of
+# generation.
+TYPE_DELAY_SECONDS = 0.008
 
 
 # Compose writes text, it does not reason hard about it. The thinking level is
@@ -57,6 +65,8 @@ Output only the finished text. No preamble, no explanation, no quotes around it,
 The instruction says what to write. When a selection is given, it is the source material: work from it and keep what still fits, rather than starting over. When there is no selection, write from scratch.
 
 Use what you know about the user only where it is relevant, and never refer to it or say where the facts came from. Never invent a fact, metric, date, name, or link that is not in the instruction, the selection, or what you have read.
+
+Return only what the instruction asks for. Do not add a notes section, alternatives, or any other extra content unless the instruction explicitly asks for it. When notes are asked for, they are for what the user still needs to do or decide, such as filling in a placeholder or picking a detail about the recipient, never a description or justification of your own writing choices.
 """
 
 
@@ -87,6 +97,37 @@ def build_human_message(transcript: str, selection: str) -> str:
         parts.append(f"Selected text:\n{selection}")
     parts.append(f"Instruction:\n{transcript}")
     return "\n\n".join(parts)
+
+
+# ---------------------------------------------------------------- leaf: streaming
+
+def stream_and_type(model, messages):
+    """Streams one model turn, typing text live and staying silent on a tool call.
+
+    The first chunk that carries content decides the mode: tool_calls means
+    this turn is picking a tool, text means this turn is the answer. Gemini
+    does not mix the two within one turn, so the decision made on the first
+    content-bearing chunk holds for the rest of the stream.
+
+    Returns (mode, response). mode is "tool" or "text". response is the merged
+    chunk, shaped the same way invoke() response would be, so the caller can
+    still read .tool_calls or .text off it for graph bookkeeping.
+    """
+    mode = None
+    merged = None
+    for chunk in model.stream(messages):
+        merged = chunk if merged is None else merged + chunk
+
+        if mode is None:
+            if chunk.tool_calls:
+                mode = "tool"
+            elif chunk.text:
+                mode = "text"
+
+        if mode == "text" and chunk.text:
+            keyboard.write(chunk.text, delay=TYPE_DELAY_SECONDS)
+
+    return mode, merged
 
 
 # ---------------------------------------------------------------- dependent: node
@@ -123,17 +164,23 @@ def compose(state: JarvisState) -> JarvisState:
     # cap, so this last turn answers with no tools bound. It costs a cache miss,
     # but it guarantees the turn ends in text instead of an unanswered tool call.
     model = llm if turns + 1 >= MAX_TURNS else model_with_tools
-    response = model.invoke(messages + nudge)
+    # A text turn is typed live as it streams, so by the time this returns, the
+    # answer is already at the cursor. A tool turn stays silent here and goes to
+    # memory_tools instead.
+    mode, response = stream_and_type(model, messages + nudge)
 
     # The opening messages ride along on the first turn, so the turns after it
     # see the system prompt and the instruction too.
-    return {"messages": opening + nudge + [response], "model_turns": turns + 1}
+    result = {"messages": opening + nudge + [response], "model_turns": turns + 1}
+    if mode == "text":
+        result["final_text"] = response.text
+    return result
 
 
 # ---------------------------------------------------------------- dependent: router
 
 def should_continue(state: JarvisState) -> str:
-    """Sends the turn to the tools while the model is still asking, else to paste."""
+    """Sends the turn to the tools while the model is still asking, else ends the turn."""
     messages = state.get("messages") or []
     if not messages:
         return "end"
@@ -148,28 +195,14 @@ def should_continue(state: JarvisState) -> str:
     return "end"
 
 
-def final_text(state: JarvisState) -> str:
-    """The text to paste: the model's answer, read off the last message."""
-    messages = state.get("messages") or []
-    if not messages:
-        return ""
-    return getattr(messages[-1], "text", "").strip()
-
-
-def finish(state: JarvisState) -> JarvisState:
-    """The finished text, ready for the paste node."""
-    return {"final_text": final_text(state)}
-
-
 if __name__ == "__main__":
     import sys
 
     from langgraph.graph import END, START, StateGraph
 
-    from graph.paste import paste
-
     # A throwaway graph for running compose on its own. graph.py wires the real
-    # one, with the router in front of it.
+    # one, with the router in front of it. A text turn types itself live during
+    # app.invoke(), so nothing runs after it to deliver the answer again.
     builder = StateGraph(JarvisState)
     builder.add_node("compose", compose)
     builder.add_node("memory_tools", tool_node)
@@ -194,9 +227,4 @@ if __name__ == "__main__":
     for message in result["messages"]:
         for call in getattr(message, "tool_calls", []):
             print(f"  tool call: {call['name']} {call['args']}")
-
-    text = final_text(result)
-    print()
-    print(text)
-    paste({"final_text": text})
 

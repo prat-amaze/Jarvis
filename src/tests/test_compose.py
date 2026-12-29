@@ -13,6 +13,9 @@ class FakeLLM:
     """Stands in for the Gemini client, recording the prompt it was given.
 
     Returns a script of messages so a turn can ask for memory before it answers.
+    stream() yields each scripted message as a single complete chunk: compose
+    only ever calls stream() now, and a fake that answers in one piece exercises
+    the same branching stream_and_type does on a real, many-chunk response.
     """
 
     def __init__(self, script=None, text="COMPOSED TEXT"):
@@ -23,11 +26,18 @@ class FakeLLM:
     def bind_tools(self, tools, **kwargs):
         return self
 
-    def invoke(self, messages):
-        self.calls.append(messages)
+    def _next(self):
         if self.script:
             return self.script.pop(0)
         return AIMessage(content=self.text)
+
+    def invoke(self, messages):
+        self.calls.append(messages)
+        return self._next()
+
+    def stream(self, messages):
+        self.calls.append(messages)
+        yield self._next()
 
 
 def _tool_call(name="read_memory", args=None, call_id="call-1"):
@@ -61,6 +71,19 @@ class FakeRouterClient:
         return FakeResult(self.choice, self.confidence)
 
 
+@pytest.fixture(autouse=True)
+def fake_keyboard(monkeypatch):
+    """Stubs keyboard.write so a text turn never sends a real keystroke.
+
+    compose() now types a text answer live, through compose_module.keyboard.
+    Autouse because every test in this file reaches that path one way or
+    another, not only the ones using the fake_llm fixture.
+    """
+    typed = []
+    monkeypatch.setattr(compose_module.keyboard, "write", lambda text, **kwargs: typed.append(text))
+    return typed
+
+
 @pytest.fixture
 def fake_llm(monkeypatch):
     """Replaces the model the compose node calls with one that records its prompts."""
@@ -83,10 +106,11 @@ def _messages(state):
     return state.get("messages", [])
 
 
-def test_compose_returns_the_generated_text(fake_llm):
+def test_compose_returns_the_generated_text(fake_llm, fake_keyboard):
     state = compose({"transcript": "write an email"})
-    assert "final_text" not in state  # compose no longer sets it, finish does
+    assert state["final_text"] == "COMPOSED TEXT"
     assert _messages(state)[-1].text == "COMPOSED TEXT"
+    assert fake_keyboard == ["COMPOSED TEXT"]
 
 
 def test_compose_ignores_an_empty_transcript(fake_llm):
@@ -170,13 +194,6 @@ def test_should_continue_stops_when_the_model_answers(fake_llm):
     assert should_continue(state) == "end"
 
 
-def test_finish_reads_the_text_off_the_last_message(fake_llm):
-    from graph.compose import finish
-
-    state = compose({"transcript": "write an email"})
-    assert finish(state)["final_text"] == "COMPOSED TEXT"
-
-
 def test_paste_prefers_final_text_over_the_transcript(fake_clipboard):
     paste_module.paste({"transcript": "the instruction", "final_text": "the composed text"})
     assert fake_clipboard.copied == ["the composed text"]
@@ -187,13 +204,14 @@ def test_paste_falls_back_to_the_transcript(fake_clipboard):
     assert fake_clipboard.copied == ["the instruction"]
 
 
-def test_graph_routes_compose_through_the_compose_node(fake_router, fake_llm, fake_clipboard):
+def test_graph_routes_compose_through_the_compose_node(fake_router, fake_llm, fake_clipboard, fake_keyboard):
     app = build_graph()
     result = app.invoke({"transcript": "write an email", "selection": "old text"})
 
     assert result["route"] == "compose"
     assert result["final_text"] == "COMPOSED TEXT"
-    assert fake_clipboard.copied == ["COMPOSED TEXT"]
+    assert fake_keyboard == ["COMPOSED TEXT"]
+    assert fake_clipboard.copied == []  # compose types live now, it never touches the clipboard
 
 
 def test_graph_pastes_the_transcript_on_dictation(fake_router, fake_clipboard, monkeypatch):

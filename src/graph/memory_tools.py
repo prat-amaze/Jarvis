@@ -84,7 +84,7 @@ def read_memory(keys: list[str]) -> str:
     """Read up to 3 memory files about the user.
 
     keys: entries copied exactly from the memory index in the system prompt,
-    e.g. ["project/about"]. Only call this when a description or alias in the
+    e.g. ["project/about", "project/Sherlock"]. Only call this when a description or alias in the
     index fits the request.
     """
     if len(keys) > MAX_KEYS:
