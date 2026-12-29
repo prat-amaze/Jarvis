@@ -122,5 +122,5 @@ def paste(state: JarvisState) -> JarvisState:
 if __name__ == "__main__":
     import sys
 
-    sample = " ".join(sys.argv[1:]) or "share my link linkedin and link sherlock demo"
+    sample = " ".join(sys.argv[1:]) or "Just thinking of testing this entire refactored Jarvis' Deepgram layer and sound device layer including capture and also the Deepgram itself. And how the audio is being right now summarized. We'll also try a few things like link linkedin, link Gmail, link phone number, Link my name."
     print(resolve(sample, LINKS, PROMPTS))

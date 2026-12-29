@@ -9,7 +9,7 @@ from config import settings
 from graph.memory_tools import load_memory_prefix, read_memory
 from graph.state import JarvisState
 
-MODEL = "gemini-4-hydrogen"
+MODEL = "gemini-3.6-flash"
 
 # How many model turns compose may spend reading memory before it is told to
 # answer. Stated in the system prompt, and enforced by the nudge below.
@@ -28,7 +28,7 @@ TOOLS = [read_memory]
 llm = ChatGoogleGenerativeAI(
     model=MODEL,
     api_key=settings.gemini_api_key,
-    thinking_level="low",
+    thinking_level="minimal",
     timeout=120, max_retries=1
 )
 # Every turn runs with the tools bound, so the cached prefix never changes. The

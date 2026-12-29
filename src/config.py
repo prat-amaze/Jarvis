@@ -25,9 +25,9 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None
 
     # Trigger
-    hotkey: str = "alt"
+    hotkey: str = "right ctrl"
     # One-shot key that approves an irreversible command during an act session.
-    approval_hotkey: str = "right shift"
+    approval_hotkey: str = "left ctrl"
     max_utterance_seconds: int = 120
 
     # Deepgram

@@ -1,0 +1,47 @@
+### current stt is not good enough and misses or misunderstands lot of words
+Words go missing during speech, not at the end of a long utterance, and the transcript mishears terms it should know. Deepgram was cleared first so the rest of the debugging could go into the capture path.
+- **Proved Deepgram is not the culprit:** generated speech samples and replayed them through both the batch (`transcribe_file`) and the live streaming path. A 166-word continuous utterance came back word-for-word in count through the streaming path, and a chunk-size sweep (10ms to 300ms blocks) made no difference. Deepgram does not drop words from clean streaming input.
+- **Found the real bug in the capture path:** the audio callback called `transcriber.push` directly, so the network send happened on PortAudio's real-time thread. When that send blocked, PortAudio discarded the audio it was holding. Measured with a deliberately slow callback: 19 blocks became 4, with 3 flagged as overflow, and about 0.8 seconds of speech gone with no exception raised.
+- **Split the callback from the sender:** `src/service/sd.py`. The callback now only enqueues and returns, and a consumer thread drains the queue and talks to Deepgram. A slow sink no longer causes an overflow; the loss moves to the queue, where it is counted instead of silent.
+- **Counted the two ways audio can die:** `Health.overflows` counts PortAudio reporting a dropped block (loss before the code saw the audio), and `BlockQueue.dropped` counts a full queue (loss between capture and the socket). Both zero means the audio reached Deepgram whole, so any mishearing is a mic or room problem rather than a pipeline one. `main.py` prints one line per session with both numbers.
+- **Bounded the queue and dropped the oldest block:** the callback must never wait, so a full queue evicts its oldest block rather than blocking. Dropping the oldest keeps the stream near real time, which is what live transcription needs.
+- **Left the mic device warm between sessions:** the device stays open and is paused and resumed, so a key press starts capturing immediately. Pause and resume both measured at 0ms, against 0.9s to 1.2s to open the device from cold.
+- **Trade-off, instant start against a swappable input:** holding the device open is what buys the 0ms start, and holding it open is what freezes which device it is. Cold-opening per session would have cost about a second on every key press, and it would have followed the default input device as it changed. The two cannot both be had without re-checking the device list on each resume. See the device-swap problem below.
+- **Connected Deepgram per session instead of keeping it warm:** Deepgram bills per minute the socket is open, so an idle connection held open between sessions would be billed for every minute it sat there. The socket now opens per session and closes at the end of it, so billing tracks speech rather than uptime.
+- **Hid the connect time behind the user's speech:** opening the socket takes about 1.2s. The mic is resumed first, so audio starts flowing at once, and anything spoken while the socket opens is held and flushed the moment it is up. Verified by pushing 3 seconds of audio before the socket existed and getting the first and last words back.
+- **Used the exact session boundary:** Deepgram replies to a finalize with a message marked `from_finalize`, and it arrives after every result of the session. Waiting for that marker replaced a quiet-period guess that was letting the tail of a sentence land in the next session.
+- **Drained the capture queue before finalizing:** the session's audio has to be sent before the finalize, or the last words arrive after it and belong to the next session. `drain()` waits for the queue to empty *and* for the block in flight to be sent, because an empty queue alone does not mean the last block was sent.
+- **Still open:** the mishears remain. `leetcode` is heard as `leak` with and without the keyterm, so that key is not earning its place, and keyterms like `darwinbox` and `sherlock demo` only help because they are in the list at all.
+
+### plugging in headphones does not move the microphone, and unplugging the microphone breaks capture
+The mic device is opened once at startup and then paused and resumed, so the stream stays bound to whichever input device was default at that moment. Plugging in earbuds with a microphone, or changing the Windows default input, has no effect on a running Jarvis. Unplugging the device it is bound to kills the stream with no way to recover.
+- **The device is resolved once, at open:** `sd.InputStream` resolves `device=None` to a numeric device ID when it is constructed, which is `MicStream.start()` at startup. `pause()` and `resume()` only call `Pa_StopStream` and `Pa_StartStream` on that same stream, so they never re-resolve. Nothing in the codebase ever passes a `device`; it is always the system default at the moment of opening.
+- **The warm mic is what pins it:** this is a consequence of the warm device, not of the device being open. Cold-opening per session re-resolved the default every time and would have followed a change, at the cost of about a second per key press.
+- **What breaks and what does not:** plugging in output-only headphones leaves the default input alone, so Jarvis keeps hearing through the laptop array. Plugging in a headset that has its own microphone usually changes the default input, and Jarvis will not follow it. Unplugging the bound microphone removes the device and leaves the stream dead.
+- **Nothing detects it:** there is no device-list check and no reopen path. `Health.overflows` only counts PortAudio buffer overflows, so it stays at zero through a device swap and the counters report "capture clean" while nothing is being captured.
+- **Still open:** the fix is a device-list check on resume that reopens the stream when the default has changed, which gives back the instant start in the common case and pays the cold open only on the sessions where something actually changed. Not built yet.
+
+### memory retrieval with 5 direct files feed 2000+ tokens since some memory files are very big diluting the actual context required to answer
+- **Capped file size at write time:** every file holds at most 25 lines. When one overflows, the merge LLM condenses it or splits it by subtopic (e.g. `darwinbox-assignment` and `darwinbox-assignment-agents`).
+- **Replaced word-match top 5 with LLM selection:** compose sees `index.md` (key, description, aliases) and picks files through the `read_memory` tool.
+- **No forced quota:** compose reads nothing if nothing in the index fits, at most 3 files per turn, normally over 2 turns.
+- **Guarded the tool:** only keys listed in `index.md` are accepted. An unknown key returns the list of valid ones, so the model can retry.
+- **Bounded the read loop:** after 2 turns a nudge tells the model to answer. If it keeps asking, the 6th turn runs with no tools bound, so it always ends in text.
+- **Kept the essentials always loaded:** the memory prefix (profile, preferences, index) sits in the system message, so those never cost a tool call.
+- **Kept the prompt cacheable:** the same tools and system message are used on every turn except the hard-stop one.
+- **Trade-off:** reading memory costs one extra LLM call, which adds latency to a voice assistant.
+
+### Dictated text should resolve vault references before it is pasted
+Links and prompts live in `vault/links.json` and `vault/prompts.json`, keyed by short names like `sherlock_demo` or `linkedin outreach`. The user should be able to say the name and have the real value pasted in place of it.
+- **Two triggers, two vaults:** the user says `link <key>` or `prompt <key>`. `link` reads the link vault, `prompt` reads the prompt vault, so the same word can exist in both without colliding.
+- **Keys are spoken, so both sides are normalized:** a key written `sherlock_demo` is matched as `sherlock demo`. Underscores and hyphens become spaces and both sides are lowercased before comparison.
+- **Casing is never restored because it is never lost:** the original word is kept as spoken and only a lowercase copy is used for comparison. The vault value arrives correctly cased from the JSON, so there is no re-casing step.
+- **Punctuation is stripped for comparison only:** smart formatting puts a period on the last word, so `link LinkedIn.` still has to match the key `linkedin`. A word that does not match keeps its punctuation and is pasted as spoken.
+- **Longest key wins:** `linkedin outreach` is tried before `linkedin`, so a key that is a prefix of another does not strand the leftover word in the output.
+- **Unknown keys are left alone:** `send link calendly to them` pastes verbatim. Nothing is silently dropped.
+- **Only dictation resolves:** the lookup runs when `route == "dictation"`, so compose output is untouched.
+- **Vault keys are keyterms for the STT:** every key is passed to Deepgram as a phrase, so `sherlock demo` is heard as `sherlock demo` and not `sherlock deno`.
+
+### currently gemini calls are very slow and take a lot of time
+
+### with free tier both Judge and compose RPM and RPD model limits are getting in way of prompt enhancer

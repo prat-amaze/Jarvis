@@ -23,7 +23,7 @@ Application code:
 | `src/graph/router.py` | Picks dictation, compose, or act |
 | `src/graph/compose.py` | The compose node, its tool loop, and the memory budget |
 | `src/graph/memory_tools.py` | The memory index, the always-on prefix, the `read_memory` tool |
-| `src/graph/paste.py` | Pastes the transcript at the cursor |
+| `src/graph/paste.py` | Pastes the transcript at the cursor, resolving vault references |
 | `src/service/stt.py` | Deepgram streaming client |
 | `src/service/hotkey.py` | Global hotkey listener, push-to-talk plus approval |
 | `src/service/overlay.py` | Win32 layered window that plays the listening GIF |
@@ -153,7 +153,14 @@ behavior.
 ## Vaults
 
 `vault/links.json` and `vault/prompts.json` are flat key to value maps, not
-nested objects. Values are substituted whole
+nested objects.
+
+On the dictation route, the user says `link <key>` or `prompt <key>` and the
+matching key is replaced by its value before the text is pasted. The trigger
+picks the vault, so `link` reads the link vault and `prompt` reads the prompt
+vault. Keys are spoken, so `_` and `-` are treated as spaces and both sides are
+lowercased before matching. A key that does not match is left as it was.
+
 ## Architecture
 
 ### The graph
