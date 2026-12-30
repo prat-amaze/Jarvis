@@ -95,6 +95,14 @@ def fake_keyboard(monkeypatch):
 
 
 @pytest.fixture
+def fake_speak(monkeypatch):
+    """Stubs speak so an act-routed output never makes a real Deepgram TTS call."""
+    spoken = []
+    monkeypatch.setattr(act_module, "speak", lambda text: spoken.append(text))
+    return spoken
+
+
+@pytest.fixture
 def fake_llm(monkeypatch):
     """Replaces the model act() calls with one that records its prompts."""
     llm = FakeLLM()
@@ -162,24 +170,26 @@ def test_act_puts_the_memory_prefix_in_the_system_message(fake_llm):
 
 # ---------------------------------------------------------------- route decides delivery
 
-def test_compose_route_types_the_answer_live_and_sets_final_text(fake_llm, fake_keyboard):
+def test_compose_route_types_the_answer_live_and_sets_final_text(fake_llm, fake_keyboard, fake_speak):
     fake_llm.text = "COMPOSED TEXT"
     state = act({"transcript": "write an email", "route": "compose"})
     assert fake_keyboard == ["COMPOSED TEXT"]
     assert state["final_text"] == "COMPOSED TEXT"
     assert state["output"] == "COMPOSED TEXT"
+    assert fake_speak == []  # compose types, it never speaks
 
 
-def test_act_route_does_not_type_and_has_no_final_text(fake_llm, fake_keyboard):
+def test_act_route_does_not_type_and_speaks_the_answer_instead(fake_llm, fake_keyboard, fake_speak):
     fake_llm.text = "Done, I sent the email."
     state = act({"transcript": "send the email", "route": "act"})
     assert fake_keyboard == []
     assert "final_text" not in state
     assert state["output"] == "Done, I sent the email."
     assert state["session_active"] is False
+    assert fake_speak == ["Done, I sent the email."]
 
 
-def test_compose_route_gets_the_writing_suffix_act_route_gets_the_spoken_suffix(fake_llm):
+def test_compose_route_gets_the_writing_suffix_act_route_gets_the_spoken_suffix(fake_llm, fake_speak):
     act({"transcript": "write an email", "route": "compose"})
     assert "output only the finished text" in fake_llm.calls[0][0].content
 
@@ -190,7 +200,7 @@ def test_compose_route_gets_the_writing_suffix_act_route_gets_the_spoken_suffix(
 
 # ---------------------------------------------------------------- pausing on a tool call
 
-def test_act_pauses_on_a_clarifying_question(monkeypatch):
+def test_act_pauses_on_a_clarifying_question(monkeypatch, fake_speak):
     llm = FakeLLM(script=[_ask("Which project?")])
     monkeypatch.setattr(act_module, "model_with_tools", llm)
     monkeypatch.setattr(act_module, "llm", llm)
@@ -200,6 +210,7 @@ def test_act_pauses_on_a_clarifying_question(monkeypatch):
     assert state["session_active"] is True
     assert state["output"] == "Clarification needed: Which project?"
     assert state["tool_resolutions"] == {"call-1": None}
+    assert fake_speak == ["Clarification needed: Which project?"]
 
 
 def test_should_continue_act_ends_while_awaiting():
@@ -219,19 +230,21 @@ def test_should_continue_act_ends_on_plain_text():
 
 # ---------------------------------------------------------------- resuming a pause
 
-def test_act_resume_fills_in_the_clarifying_answer_and_continues():
+def test_act_resume_fills_in_the_clarifying_answer_and_continues(fake_speak):
     state = {
         "messages": [_ask("Which project?", call_id="call-1")],
         "tool_resolutions": {"call-1": None},
         "clarifying_transcript": "the Sherlock project",
+        "route": "act",
     }
     result = act(state)
     assert result["tool_resolutions"] == {"call-1": "the Sherlock project"}
     assert result["awaiting"] is None
     assert result["clarifying_transcript"] is None
+    assert fake_speak == []  # nothing left to announce, so nothing is spoken
 
 
-def test_act_resume_pauses_again_when_another_call_is_still_pending():
+def test_act_resume_pauses_again_when_another_call_is_still_pending(fake_speak):
     state = {
         "messages": [AIMessage(content="", tool_calls=[
             {"name": "ask_clarifying_question", "args": {"question": "Q1"}, "id": "call-1", "type": "tool_call"},
@@ -239,11 +252,13 @@ def test_act_resume_pauses_again_when_another_call_is_still_pending():
         ])],
         "tool_resolutions": {"call-1": None, "call-2": None},
         "clarifying_transcript": "answer one",
+        "route": "act",
     }
     result = act(state)
     assert result["tool_resolutions"] == {"call-1": "answer one", "call-2": None}
     assert result["awaiting"] == "clarification"
     assert result["output"] == "Clarification needed: Q2"
+    assert fake_speak == ["Clarification needed: Q2"]
 
 
 def test_act_resume_records_an_approval_decision(monkeypatch):
@@ -310,7 +325,7 @@ def test_act_tools_runs_every_resolved_call_and_clears_resolutions(monkeypatch):
 
 # ---------------------------------------------------------------- graph wiring
 
-def test_graph_routes_compose_through_act_and_types_live(fake_llm, fake_clipboard, fake_keyboard, monkeypatch):
+def test_graph_routes_compose_through_act_and_types_live(fake_llm, fake_clipboard, fake_keyboard, fake_speak, monkeypatch):
     import graph.router as router_module
 
     monkeypatch.setattr(router_module, "client", FakeRouterClient("compose"))
@@ -323,9 +338,10 @@ def test_graph_routes_compose_through_act_and_types_live(fake_llm, fake_clipboar
     assert result["final_text"] == "COMPOSED TEXT"
     assert fake_keyboard == ["COMPOSED TEXT"]
     assert fake_clipboard.copied == []  # it types live, it never touches the clipboard
+    assert fake_speak == []
 
 
-def test_graph_routes_act_through_act_without_typing(fake_llm, fake_clipboard, fake_keyboard, monkeypatch):
+def test_graph_routes_act_through_act_without_typing(fake_llm, fake_clipboard, fake_keyboard, fake_speak, monkeypatch):
     import graph.router as router_module
 
     monkeypatch.setattr(router_module, "client", FakeRouterClient("act"))
@@ -338,6 +354,7 @@ def test_graph_routes_act_through_act_without_typing(fake_llm, fake_clipboard, f
     assert result["output"] == "Done."
     assert fake_keyboard == []
     assert fake_clipboard.copied == []
+    assert fake_speak == ["Done."]
 
 
 def test_graph_pastes_the_transcript_on_dictation(fake_clipboard, monkeypatch):

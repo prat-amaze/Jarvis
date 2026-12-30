@@ -7,6 +7,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from config import settings
 from graph.memory_tools import load_memory_prefix, read_memory
 from graph.state import JarvisState
+from service.tts import speak
 
 MODEL = "gemini-3.5-flash-lite"
 
@@ -118,9 +119,10 @@ def stream_act(model, messages, route: str):
 
     A compose-routed text turn is typed live, chunk by chunk, same as compose
     always did: by the time it stops streaming the answer is already at the
-    cursor. Any other route only accumulates for now, since there is no TTS
-    yet to speak it live; swapping that in later means adding a call where
-    the comment below marks it, not rewriting this function.
+    cursor. An act-routed one only accumulates here: Deepgram's TTS call
+    takes one complete string and returns complete audio, it does not take a
+    stream of partial text, so speaking happens once, after this returns,
+    not chunk by chunk inside this loop.
 
     Returns (mode, response). mode is "tool" or "text". response is the merged
     chunk, shaped the same way invoke() response would be, so the caller can
@@ -137,10 +139,8 @@ def stream_act(model, messages, route: str):
             elif chunk.text:
                 mode = "text"
 
-        if mode == "text" and chunk.text:
-            if route == "compose":
-                keyboard.write(chunk.text, delay=TYPE_DELAY_SECONDS)
-            # TTS hook: route == "act" speaks chunk.text here once TTS exists.
+        if mode == "text" and chunk.text and route == "compose":
+            keyboard.write(chunk.text, delay=TYPE_DELAY_SECONDS)
 
     return mode, merged
 
@@ -184,6 +184,12 @@ def _awaiting_for(call: dict) -> tuple[str, str]:
     ), "approval"
 
 
+def _speak_if_act(route: str, result: dict) -> None:
+    """Speaks the output, once, for the act route. compose types instead of speaking."""
+    if route == "act" and result.get("output"):
+        speak(result["output"])
+
+
 # ---------------------------------------------------------------- leaf: tool execution
 
 TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS}
@@ -217,6 +223,7 @@ def act(state: JarvisState) -> JarvisState:
     instruction, every later one just adds the model's reply.
     """
     messages = state.get("messages") or []
+    route = state.get("route")
 
     clarifying_transcript = state.get("clarifying_transcript")
     approval_response = state.get("approval_response")
@@ -245,13 +252,12 @@ def act(state: JarvisState) -> JarvisState:
         else:
             # Nothing left to ask. should_continue sends this on to act_tools.
             result["awaiting"] = None
+        _speak_if_act(route, result)
         return result
 
     transcript = state.get("transcript", "")
     if not transcript:
         return {}
-
-    route = state.get("route")
 
     opening = []
     if not messages:
@@ -304,6 +310,7 @@ def act(state: JarvisState) -> JarvisState:
             # kept only as a record of what was written, nothing reads it.
             result["final_text"] = response.text
 
+    _speak_if_act(route, result)
     return result
 
 

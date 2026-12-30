@@ -15,10 +15,11 @@ Act works end to end too, as a single tool-using agent that both compose and
 act route through (`src/graph/act.py`). The router still classifies
 dictation, compose, or act, but the label only decides delivery: a
 compose-routed answer is typed live at the cursor as it streams, an
-act-routed one is meant to be spoken (no TTS yet, so it just sits in
-`output`). The agent can also pause mid-task to ask a clarifying question or
-wait on the approval/rejection hotkeys before an irreversible tool runs,
-resuming where it left off on the next hotkey press.
+act-routed one is spoken through Deepgram TTS (`src/service/tts.py`). The
+agent can also pause mid-task to ask a clarifying question or wait on the
+approval/rejection hotkeys before an irreversible tool runs, speaking the
+question or the approval ask the same way, then resuming where it left off
+on the next hotkey press.
 
 Application code:
 
@@ -32,6 +33,7 @@ Application code:
 | `src/graph/memory_tools.py` | The memory index, the always-on prefix, the `read_memory` tool |
 | `src/graph/paste.py` | Pastes the dictation transcript at the cursor, resolving vault references |
 | `src/service/stt.py` | Deepgram streaming client |
+| `src/service/tts.py` | Deepgram TTS: one REST call per utterance, played through the speakers |
 | `src/service/sd.py` | Mic capture. The callback only enqueues, a consumer thread sends |
 | `src/service/hotkey.py` | Global hotkey listener: push-to-talk plus the approval and rejection keys |
 | `src/service/overlay.py` | Win32 layered window that plays the listening GIF |
@@ -234,10 +236,10 @@ Three labels, one LLM call, no supervisor tier above the loop:
 `compose` and `act` are not separate nodes. Both run through the same agent,
 `src/graph/act.py`; the label travels in `state.route` and only decides
 delivery once the model gives its final answer: `compose` types it live at
-the cursor chunk by chunk, `act` is meant to be spoken (no TTS yet, so for
-now it just sits in `output`). `compose` is kept as its own label because
-"write this" and "do this" still read as different intents to the user, even
-though one agent and one model handle both.
+the cursor chunk by chunk, `act` speaks it through `src/service/tts.py`.
+`compose` is kept as its own label because "write this" and "do this" still
+read as different intents to the user, even though one agent and one model
+handle both.
 
 `answer` is not a label. A question either needs no tool, which is `compose`, or it
 needs one, which is `act`. "Can this be produced from what is already in context"
@@ -305,10 +307,16 @@ a hard cap as well, and the last permitted turn runs with no tools bound — whi
 also why `should_continue_act` carries no turn-count check of its own: a message
 with tool_calls past the cap cannot exist.
 
-Delivery is decided inside the same streaming loop that reads the model's
-reply: a compose-routed text turn is typed live, chunk by chunk, as it
-streams; an act-routed one only accumulates, since there is no TTS yet to
-speak it live.
+Delivery differs by route and by what Deepgram's TTS call actually needs, not
+by a single shared mechanism. A compose-routed text turn is typed live,
+chunk by chunk, inside the model's streaming loop (`stream_act`), the same
+way compose always worked. An act-routed one cannot be spoken chunk by
+chunk: Deepgram's TTS call takes one complete string and returns complete
+audio, not a stream of partial text, so `stream_act` only accumulates for
+that route, and `act()` calls `speak()` once afterward, on the complete
+text — covering all three places `output` gets set (the final answer, a
+clarifying question, an approval ask), through one helper,
+`_speak_if_act`.
 
 ### Latency and efficiency
 
@@ -338,9 +346,10 @@ channel is two separate hotkeys (`settings.approval_hotkey`,
 not be able to approve a git push. A tool name in `IRREVERSIBLE_TOOLS`
 (`src/graph/act.py`) never runs on its own: `act` holds its call in
 `tool_resolutions` as unresolved, announces what it needs approval for in
-`output`, and ends the graph until one of the two keys resolves it to `True` or
-`False`. Reads are never gated, which is why `IRREVERSIBLE_TOOLS` is empty
-today: `read_memory` and `ask_clarifying_question` are both reads, in effect.
+`output` (spoken aloud, same as any other act-routed output), and ends the
+graph until one of the two keys resolves it to `True` or `False`. Reads are
+never gated, which is why `IRREVERSIBLE_TOOLS` is empty today: `read_memory`
+and `ask_clarifying_question` are both reads, in effect.
 
 Fallback on a low-confidence router is `dictation`. This is known-unsafe: it pastes
 the literal sentence into whatever window has focus. The fix is a clarify step,
@@ -377,5 +386,7 @@ and reviews the whole session, writing anything worth keeping to `Memory/`.
   dependents, and stop after every step for review.
 - Do not run the whole test suite. Print the command and let him run it and paste the
   output. Running it yourself burns tokens for no gain.
-- Do not make live Deepgram calls while testing. It bills per minute and a stray
-  replay loop is expensive. Use the fakes in `src/tests/conftest.py`.
+- Do not make live Deepgram calls while testing, STT or TTS. Both bill per call
+  and a stray replay loop is expensive. Use the shared fakes in
+  `src/tests/conftest.py`, or a local fixture such as `fake_speak` in
+  `test_act.py` where a module needs its own.
