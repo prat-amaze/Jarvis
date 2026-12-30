@@ -23,19 +23,6 @@ def build_resume_input(last_state: dict, awaiting: str, value) -> dict:
     return {**last_state, field: value}
 
 
-def append_history(history: list[dict], transcript: str, output: str, limit: int) -> list[dict]:
-    """The router's history with this finished task's turns appended, trimmed to limit.
-
-    Only the instruction and the final answer go in, never the tool calls or
-    the mid-task clarifying questions in between: output is empty while a
-    task is still paused, so this is only meant to be called once it is not.
-    """
-    entries = [{"role": "human", "text": transcript}]
-    if output:
-        entries.append({"role": "ai", "text": output})
-    return (history + entries)[-limit:]
-
-
 def capture_utterance(mic, transcriber, overlay) -> str:
     """Records one push-to-talk utterance and returns its transcript."""
     # Start capturing immediately, then open the socket. Audio spoken while it
@@ -90,11 +77,13 @@ def run() -> None:
     # No checkpointer yet, so the last invoke() result is kept here by hand.
     # awaiting says what act is paused on, and so which channel to wait on
     # next: None means the next press starts a fresh task. history is
-    # separate from that: it survives across finished tasks, not just within
-    # one, so the router can place a follow-up like "tighten it".
+    # separate from that: it is the previous finished task's own messages,
+    # carried forward so the router can place a follow-up like "tighten it".
+    # Nothing is filtered out here -- router.py slices and renders it where
+    # it is actually read.
     last_state: dict = {}
     awaiting = None
-    history: list[dict] = []
+    history: list = []
 
     try:
         while True:
@@ -125,9 +114,7 @@ def run() -> None:
             last_state = final
             awaiting = final.get("awaiting")
             if not awaiting:
-                history = append_history(
-                    history, final.get("transcript", ""), final.get("output", ""), settings.router_history_turns
-                )
+                history = final.get("messages", [])
     finally:
         mic.stop()
         overlay.close()
