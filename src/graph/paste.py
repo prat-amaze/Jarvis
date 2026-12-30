@@ -24,21 +24,12 @@ def comparable(word: str) -> str:
 
 
 def key_words(key: str) -> list[str]:
-    """The words of a vault key: lowercase, with underscores and hyphens as spaces.
-
-    A key written as sherlock_demo is spoken as sherlock demo, so both sides
-    are reduced to the same list of words before they are compared.
-    """
+    """The words of a vault key: lowercase, with underscores and hyphens as spaces."""
     return comparable(key).replace("_", " ").replace("-", " ").split()
 
 
 def load_vault(path: Path) -> dict[str, str]:
-    """One vault file as a lookup table.
-
-    Keys become lowercase words, so a key written as sherlock_demo is looked up
-    as sherlock demo. The longest key comes first, so a key whose words start
-    with another key's words still wins.
-    """
+    """One vault file as a lookup table, keyed by normalized words, longest key first."""
     if not path.exists():
         return {}
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -67,8 +58,7 @@ def _word_count(key: str) -> int:
 
 def _match(words: list[str], index: int, table: dict[str, str]):
     """The value for a trigger at index, and how many words it spans."""
-    # Longest key first, so a key whose words start with another key's words
-    # still wins, whatever order the table is in.
+    # Longest key first wins ties.
     for key, value in sorted(table.items(), key=lambda item: _word_count(item[0]), reverse=True):
         span = words[index + 1:index + 1 + _word_count(key)]
         if len(span) != _word_count(key):
@@ -79,11 +69,7 @@ def _match(words: list[str], index: int, table: dict[str, str]):
 
 
 def resolve(text: str, links: dict[str, str], prompts: dict[str, str]) -> str:
-    """Replaces "link <key>" and "prompt <key>" with the value from the vault.
-
-    A trigger word that no key follows is left as it was, and so is every word
-    that is not part of a match.
-    """
+    """Replaces "link <key>" and "prompt <key>" with the value from the vault."""
     tables = {LINK_TRIGGER: links, PROMPT_TRIGGER: prompts}
     words = text.split(" ")
     out: list[str] = []
@@ -109,7 +95,7 @@ def paste(state: JarvisState) -> JarvisState:
     if not text:
         return {}
 
-    # Only dictation runs the vault lookup. Compose writes its own text.
+    # Only dictation runs the vault lookup.
     if state.get("route") == "dictation":
         text = resolve(text, LINKS, PROMPTS)
 

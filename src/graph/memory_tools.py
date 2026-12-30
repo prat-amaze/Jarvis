@@ -7,8 +7,7 @@ from langchain_core.tools import tool
 MEMORY = Path(__file__).resolve().parents[2] / "Memory"
 MAX_KEYS = 3
 
-# These two are in the system message on every request, so they are never
-# listed in the index and never read back.
+# Always in the system message; never listed in the index.
 ALWAYS_ON = ("profile/profile", "preference/preferences")
 
 INDEX_HEADER = "| Key  | Description | Aliases |"
@@ -52,12 +51,7 @@ def index_rows() -> list[str]:
 # ---------------------------------------------------------------- dependent: prefix
 
 def load_memory_prefix() -> str:
-    """The memory that is always in context: the index, then the always-on files.
-
-    The index goes in so the model knows which keys it can ask for with
-    read_memory. The always-on files go in whole, because asking for them
-    would cost a round trip for content the model already has.
-    """
+    """The memory that is always in context: the index, then the always-on files."""
     parts = []
 
     rows = index_rows()

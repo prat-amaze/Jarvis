@@ -5,16 +5,13 @@ import pyperclip
 
 def get_selected_text(settle_ms: int = 100) -> str:
     """Copies any currently highlighted text via Ctrl+C and returns it."""
-    # 1. Clear clipboard first so we can tell if nothing was actually selected
-    pyperclip.copy("")
+    pyperclip.copy("")  # Clear first, so an empty result means nothing was selected.
     time.sleep(0.05)
 
-    # 2. Simulate Ctrl+C in whatever window is currently focused
-    keyboard.send("ctrl+c")
+    keyboard.send("ctrl+c")  # Simulate copy in whatever window is focused.
     time.sleep(settle_ms / 1000)
 
-    # 3. Read what landed in the clipboard (empty string "" if nothing was highlighted)
     try:
-        return pyperclip.paste().strip()
+        return pyperclip.paste().strip()  # Whatever landed in the clipboard.
     except Exception:
         return ""

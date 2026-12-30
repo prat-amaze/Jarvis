@@ -1,9 +1,4 @@
-"""Deepgram TTS: turns text into speech and plays it through the speakers.
-
-One REST call per utterance, not a socket: Deepgram's speak API takes the
-complete text and returns the complete audio, so there is no session to open
-and close the way stt.py has to.
-"""
+"""Deepgram TTS: turns text into speech and plays it through the speakers."""
 import numpy as np
 import sounddevice as sd
 from deepgram import DeepgramClient
@@ -13,8 +8,7 @@ from config import settings
 dg = DeepgramClient(api_key=settings.deepgram_api_key)
 
 MODEL = "flux-rufus-en"
-# Reuses the mic's rate, so there is only one sample rate to keep in sync
-# across capture and playback instead of two.
+# Reuses the mic's sample rate.
 SAMPLE_RATE = settings.target_rate
 
 
@@ -23,7 +17,7 @@ def speak(text: str) -> None:
     if not text:
         return
 
-    # Flux models only exist on the v2 speak endpoint, not v1.
+    # Only the v2 endpoint supports Flux models.
     audio = b"".join(dg.speak.v2.audio.generate(
         text=text,
         model=MODEL,

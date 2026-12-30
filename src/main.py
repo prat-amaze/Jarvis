@@ -11,23 +11,14 @@ from service.stt import LiveTranscriber
 
 
 def build_resume_input(last_state: dict, awaiting: str, value) -> dict:
-    """The invoke() input that resumes a paused act session.
-
-    Carries the whole previous state forward: there is no checkpointer, so
-    this is the only way the next invoke() call sees the messages and
-    resolutions act already built. Adds whichever field act is waiting on:
-    clarifying_transcript for a spoken answer, approval_response for a
-    hotkey decision.
-    """
+    """The invoke() input that resumes a paused act session, carrying the previous state forward."""
     field = "clarifying_transcript" if awaiting == "clarification" else "approval_response"
     return {**last_state, field: value}
 
 
 def capture_utterance(mic, transcriber, overlay) -> str:
     """Records one push-to-talk utterance and returns its transcript."""
-    # Start capturing immediately, then open the socket. Audio spoken while it
-    # opens is held and sent the moment it is up, so the connect time costs no
-    # words.
+    # Start capturing before opening the socket, so connect time costs no words.
     mic.reset()
     mic.resume()
 
@@ -42,8 +33,7 @@ def capture_utterance(mic, transcriber, overlay) -> str:
         #     break
         time.sleep(0.05)
 
-    # Pause the mic, then let the last blocks reach Deepgram, so the finalize
-    # happens after the whole sentence has been sent.
+    # Pause capture, then flush remaining audio before finalizing.
     mic.pause()
     mic.drain()
     print(mic.report())
@@ -60,10 +50,7 @@ def run() -> None:
 
     app = build_graph()
 
-    # The mic device is opened once, here, and paused between sessions, so a
-    # key press starts capturing at once instead of paying for the device to
-    # open. The Deepgram socket is NOT kept open: it is billed per minute, so
-    # it is opened per session and closed at the end of it.
+    # The mic device opens once and stays paused between sessions.
     transcriber = LiveTranscriber()
     mic = MicStream(sink=transcriber.push, samplerate=settings.target_rate)
     mic.start()
@@ -74,13 +61,7 @@ def run() -> None:
     rejection.start()
     print(f"Ready! Hold '{settings.hotkey}' to dictate (Ctrl+C in terminal to quit)...")
 
-    # No checkpointer yet, so the last invoke() result is kept here by hand.
-    # awaiting says what act is paused on, and so which channel to wait on
-    # next: None means the next press starts a fresh task. history is
-    # separate from that: it is the previous finished task's own messages,
-    # carried forward so the router can place a follow-up like "tighten it".
-    # Nothing is filtered out here -- router.py slices and renders it where
-    # it is actually read.
+    # No checkpointer yet, so state is carried forward here by hand.
     last_state: dict = {}
     awaiting = None
     history: list = []
@@ -96,7 +77,7 @@ def run() -> None:
 
                 # Pause the hotkey so our own paste shortcut doesn't start a new recording.
                 trigger.set_paused(True)
-                selection = get_selected_text() #what happens if user deselects text before speaking ends
+                selection = get_selected_text()  # TODO: deselecting before speech ends?
 
                 if awaiting == "clarification":
                     final = app.invoke(build_resume_input(last_state, awaiting, transcript))
@@ -106,8 +87,7 @@ def run() -> None:
                 time.sleep(0.1)
                 trigger.set_paused(False)
 
-                # Hide only once the graph is done, so the overlay stays up as a
-                # "still working" signal.
+                # Keep the overlay up until the graph finishes.
                 overlay.hide()
 
             # print(f"final state: {final}")

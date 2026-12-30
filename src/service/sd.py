@@ -1,35 +1,21 @@
-"""Mic capture that never blocks the audio callback.
-
-The audio callback runs on a real-time thread owned by PortAudio. If it blocks,
-PortAudio drops audio, and every word in that gap never reaches Deepgram. So the
-callback does one thing only: hand its block to a queue and return. A separate
-consumer thread drains that queue at its own pace and does the slow work.
-
-That split is the entire reason this module exists.
-"""
+"""Mic capture: a non-blocking callback handing blocks to a consumer thread."""
 import queue
 import threading
 import time
 
 import sounddevice as sd
 
-# 20 blocks of 50 ms is one second of slack between the mic and the consumer.
+# 20 blocks of 50ms = 1 second of slack between the mic and the consumer.
 MAX_BLOCKS = 20
 
-# How long the consumer waits on an empty queue before re-checking its stop flag.
+# Poll interval while waiting on an empty queue.
 POLL_SECONDS = 0.1
 
 
 # ---------------------------------------------------------------- leaf: the handoff
 
 class BlockQueue:
-    """A bounded handoff from the audio callback to the consumer.
-
-    The callback must never wait, so a full queue drops its oldest block rather
-    than blocking the callback. Dropping the oldest keeps the consumer close to
-    real time, which is what live transcription needs. Every drop is counted,
-    because a nonzero count is the signal that the consumer cannot keep up.
-    """
+    """A bounded handoff from the audio callback to the consumer; drops the oldest block when full."""
 
     def __init__(self, max_blocks: int = MAX_BLOCKS) -> None:
         self._blocks: queue.Queue[bytes] = queue.Queue(maxsize=max_blocks)
@@ -64,12 +50,7 @@ class BlockQueue:
 # ---------------------------------------------------------------- leaf: the health flags
 
 class Health:
-    """What PortAudio reported about the callback, summed over a session.
-
-    A callback that overflows means the real-time thread missed its deadline, so
-    the audio in that window is gone before this module ever saw it. Counting it
-    here is what tells apart "Deepgram misheard" from "we never sent it".
-    """
+    """Counts PortAudio overflow flags reported by the callback over a session."""
 
     def __init__(self) -> None:
         self.overflows = 0
@@ -83,13 +64,7 @@ class Health:
 # ---------------------------------------------------------------- dependent: the stream
 
 class MicStream:
-    """Opens the mic, and feeds every block to a sink on a separate thread.
-
-    The callback here is the one PortAudio calls on its real-time thread. It does
-    nothing but enqueue and return, so it always beats its deadline. The consumer
-    thread does the slow work: it takes blocks off the queue and hands them to
-    the sink, which is whatever actually talks to Deepgram.
-    """
+    """Opens the mic and feeds every captured block to a sink on a consumer thread."""
 
     def __init__(self, sink, samplerate: int, channels: int = 1,
                  blocksize: int = 800, device=None) -> None:
@@ -110,19 +85,12 @@ class MicStream:
         self._flight_lock = threading.Lock() # guards that counter against the drain reader
 
     def _on_audio(self, indata, frames, time_info, status) -> None:
-        """PortAudio's real-time callback. Enqueue and return, nothing else.
-
-        Anything slow in here makes PortAudio discard audio, so this must not
-        block, print, allocate, or call the sink.
-        """
+        """PortAudio's real-time callback: enqueue and return, nothing else."""
         self.health.note(status)
         self.blocks.put(indata.tobytes())
 
     def _consume(self) -> None:
-        """Drain the queue into the sink until the stream is stopped.
-
-        Runs on its own thread, so a slow sink never touches the callback.
-        """
+        """Drains the queue into the sink, on its own thread, until the stream is stopped."""
         while self._running.is_set() or not self.blocks.empty():
             try:
                 block = self.blocks.get(timeout=POLL_SECONDS)
@@ -153,11 +121,7 @@ class MicStream:
         self._stream.start()
 
     def pause(self) -> None:
-        """Stops the capture without closing the device.
-
-        The device stays open, so the next session starts at once instead of
-        paying for the device to open again.
-        """
+        """Stops the capture without closing the device."""
         if self._stream is not None:
             self._stream.stop()
 
@@ -167,13 +131,7 @@ class MicStream:
             self._stream.start()
 
     def drain(self, timeout: float = 2.0) -> None:
-        """Waits until every captured block has been handed to the sink.
-
-        The session's audio has to be sent before the transcript is finalized,
-        or the last words of the sentence arrive after the finalize and land in
-        the next session. An empty queue is not enough on its own: the consumer
-        may have taken the last block and still be sending it.
-        """
+        """Waits until every captured block has been handed to the sink, including one in flight."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             with self._flight_lock:

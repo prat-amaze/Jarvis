@@ -43,20 +43,7 @@ client = genai.Client(
 
 
 def _render_history(history: list) -> str:
-    """Renders the last settings.router_history_turns messages of the previous task.
-
-    Without this, "tighten it" right after a finished compose task reads as
-    a dictation-worthy sentence on its own. Nothing is filtered out beyond
-    the system prompt: a clarifying question carries its real content in
-    tool_calls, not .content, so it is pulled out explicitly here rather
-    than skipped as an empty turn. Its answer, like any tool result, is a
-    ToolMessage, and renders the same way a normal tool result would.
-
-    A turn can ask for more than one tool at once, so a tool-call message
-    becomes one line per call rather than just the first -- otherwise a
-    clarifying question asked alongside another tool call would silently
-    disappear if it were not first in the list.
-    """
+    """Renders the last settings.router_history_turns messages of the previous task."""
     lines = []
     for message in history[-settings.router_history_turns:]:
         role = getattr(message, "type", "human")
@@ -78,8 +65,7 @@ def _render_history(history: list) -> str:
 def router(state: JarvisState) -> JarvisState:
     """Picks what to do with the transcript."""
     if state.get("session_active"):
-        # An open act session owns the transcript. Routing it again would classify
-        # follow-ups like "anthropic" as dictation.
+        # An open act session owns the transcript.
         return {"route": "act"}
 
     parts = [FEW_SHOT]

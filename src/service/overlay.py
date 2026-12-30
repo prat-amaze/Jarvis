@@ -1,10 +1,4 @@
-"""Listening overlay: the animated ring shown while the push-to-talk key is held.
-
-The GIF has an opaque near-black background, so it cannot be blitted onto the
-desktop as-is. Screen blending against an unknown backdrop is approximated by
-turning brightness into alpha and premultiplying the colour, which is the form
-UpdateLayeredWindow expects.
-"""
+"""Listening overlay: the animated ring shown while the push-to-talk key is held."""
 
 import ctypes
 import threading
@@ -108,8 +102,7 @@ class WNDCLASS(ctypes.Structure):
     ]
 
 
-# 64-bit handles do not fit in a plain int, so every handle-returning call needs
-# an explicit restype or the value gets truncated.
+# Explicit restype/argtypes; handles don't fit in a plain int on 64-bit.
 user32.GetDC.restype = wintypes.HDC
 user32.GetDC.argtypes = [wintypes.HWND]
 user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
@@ -216,12 +209,7 @@ def apply_opacity(frame: np.ndarray, factor: float) -> np.ndarray:
 
 
 class ListeningOverlay:
-    """A click-through, always-on-top layered window that plays the GIF.
-
-    The window never takes focus and ignores the mouse, so it can sit over
-    whatever the user is typing in. Visibility is driven by show() and hide(),
-    which fade the ring in and out rather than popping it.
-    """
+    """A click-through, always-on-top layered window that plays the GIF."""
 
     def __init__(
         self,
@@ -290,8 +278,7 @@ class ListeningOverlay:
         instance = kernel32.GetModuleHandleW(None)
 
         if not self._class_registered:
-            # The callback must outlive the window, or Windows calls into freed
-            # memory. Keep a reference on the instance.
+            # Keep a reference so the callback outlives the window.
             self._wndproc = WNDPROC(self._wnd_proc)
             window_class = WNDCLASS()
             window_class.style = 0x0008  # CS_DBLCLKS

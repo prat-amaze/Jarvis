@@ -21,9 +21,7 @@ def build_graph():
     builder.add_node("paste", paste)
     builder.add_edge(START, "router")
     builder.add_conditional_edges("router", _after_router, ["act", "paste"])
-    # act has no TTS yet. A compose-routed text turn types itself live while
-    # streaming; an act-routed one just leaves its answer in output. Neither
-    # reaches paste.
+    # Neither route reaches paste: compose types live while streaming, act speaks via TTS.
     builder.add_conditional_edges("act", should_continue_act, {"tools": "act_tools", "end": END})
     builder.add_edge("act_tools", "act")
     builder.add_edge("paste", END)

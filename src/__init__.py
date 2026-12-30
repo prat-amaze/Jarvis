@@ -1,9 +1,4 @@
-"""Makes `src` an importable package whose modules resolve their own absolute imports.
-
-Every module here imports from the `src/` root (`from config import settings`), so
-`src/` must be on sys.path. Importing the package does that, which is what makes
-`python -m src.main` work alongside `python src/main.py`.
-"""
+"""Makes `src` importable so modules can use absolute imports."""
 
 import sys
 from pathlib import Path

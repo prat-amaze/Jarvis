@@ -43,7 +43,7 @@ if __name__ == "__main__":
     if DONE.exists():
         done = DONE.read_text(encoding="utf-8").splitlines()
 
-    # An error stops the loop. The failed file is not marked done, so a rerun retries it.
+    # A failed file is not marked done, so a rerun retries it.
     external_memory= r"C:\Users\praty\Downloads\Memory"
     for file in Path(external_memory).rglob("*.md"):
         if str(file) in done:

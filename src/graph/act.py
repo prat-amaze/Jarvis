@@ -11,18 +11,13 @@ from service.tts import speak
 
 MODEL = "gemini-3.5-flash-lite"
 
-# Soft budget before the nudge tells the model to wrap up. Mirrors compose's
-# TOOL_TURNS, but act's tool use is open-ended, so this is a general "you've
-# had a while" nudge, not "you've used your reads."
+# Soft budget before the nudge tells the model to wrap up.
 TOOL_TURNS = 5
 
-# A hard stop. The nudge is a request, not a constraint, so a model that
-# ignores it would otherwise loop forever.
+# Hard cap on model turns.
 MAX_TURNS = 10
 
-# Tool names that must not run until the approval hotkey confirms them. Empty
-# for now: read_memory is a read, and ask_clarifying_question never touches
-# anything outside the conversation, so neither needs approval.
+# Tool names that must not run until the approval hotkey confirms them.
 IRREVERSIBLE_TOOLS: list[str] = []
 
 SYSTEM_PROMPT = """You are Jarvis, a voice AI assistant. Most of what reaches you here needs a tool, but not everything does: a greeting, thanks, or plain chit-chat just gets a natural reply, no tool call needed.
@@ -32,9 +27,7 @@ When the task does need a tool, use the ones you have. Call read_memory when you
 When something required to finish is missing or ambiguous, and you cannot reasonably guess it, call ask_clarifying_question with a short, natural question. Do this only when you truly cannot proceed without the answer.
 """
 
-# Appended once the model is ready to give its final answer. Which one is
-# picked depends on the route: compose is a piece of writing that gets typed
-# out verbatim, act is a spoken reply.
+# Appended to the system prompt depending on the route.
 COMPOSE_SUFFIX = """When you are ready to give your final answer, output only the finished text. No preamble, no explanation, no quotes around it, no markdown code fences.
 
 The instruction says what to write. When a selection is given, it is the source material: work from it and keep what still fits, rather than starting over. When there is no selection, write from scratch.
@@ -72,21 +65,16 @@ def ask_clarifying_question(question: str) -> str:
 
 TOOLS = [read_memory, ask_clarifying_question]
 
-# Act reasons over tool results and decides next steps, it does not just write
-# text. The thinking level is part of the request config, and it is the same
-# on every turn, so it does not disturb the cached prefix.
+# Same config on every turn, so the cached prefix never changes.
 llm = ChatGoogleGenerativeAI(
     model=MODEL,
     api_key=settings.gemini_api_key,
     thinking_level="minimal",
     timeout=120, max_retries=1,
 )
-# Every turn runs with the tools bound, so the cached prefix never changes.
-model_with_tools = llm.bind_tools(TOOLS)
+model_with_tools = llm.bind_tools(TOOLS)  # Tools stay bound every turn, same reason.
 
-# Seconds between keystrokes when typing a compose-routed answer live. Without
-# this, a whole chunk lands at once and the gap before the next one reads as
-# a stutter; this paces it character by character instead.
+# Seconds between keystrokes when typing a compose-routed answer live.
 TYPE_DELAY_SECONDS = 0.8
 
 
@@ -115,18 +103,10 @@ def build_human_message(transcript: str, selection: str) -> str:
 # ---------------------------------------------------------------- leaf: streaming
 
 def stream_act(model, messages, route: str):
-    """Streams one model turn, same tool-vs-text split compose used to use.
+    """Streams one model turn, typing a compose-routed text turn live as it streams.
 
-    A compose-routed text turn is typed live, chunk by chunk, same as compose
-    always did: by the time it stops streaming the answer is already at the
-    cursor. An act-routed one only accumulates here: Deepgram's TTS call
-    takes one complete string and returns complete audio, it does not take a
-    stream of partial text, so speaking happens once, after this returns,
-    not chunk by chunk inside this loop.
-
-    Returns (mode, response). mode is "tool" or "text". response is the merged
-    chunk, shaped the same way invoke() response would be, so the caller can
-    still read .tool_calls or .text off it.
+    Returns (mode, response): mode is "tool" or "text", response is the merged
+    chunk with the same shape as an invoke() response.
     """
     mode = None
     merged = None
@@ -148,12 +128,7 @@ def stream_act(model, messages, route: str):
 # ---------------------------------------------------------------- leaf: resolutions
 
 def build_resolutions(tool_calls: list[dict]) -> dict:
-    """One entry per tool call: True if it is safe to run now, else None until resolved.
-
-    ask_clarifying_question and anything in IRREVERSIBLE_TOOLS start at None,
-    since both need an answer from the user before anything runs. Everything
-    else is safe and starts resolved.
-    """
+    """One entry per tool call: True if safe to run now, None if it needs a human answer first."""
     resolutions = {}
     for call in tool_calls:
         needs_resolution = call["name"] == "ask_clarifying_question" or call["name"] in IRREVERSIBLE_TOOLS
@@ -196,12 +171,7 @@ TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS}
 
 
 def run_tool_call(call: dict, resolution, tools_by_name: dict) -> ToolMessage:
-    """The ToolMessage for one resolved tool call.
-
-    False means the user rejected it, so it never runs. ask_clarifying_question
-    never actually runs either: its resolution is the spoken answer itself.
-    Everything else is a resolution of True, meaning it is safe to run for real.
-    """
+    """The ToolMessage for one resolved tool call: rejected, answered, or actually run."""
     if resolution is False:
         content = f"The user rejected running {call['name']}. It did not run."
     elif call["name"] == "ask_clarifying_question":
@@ -214,14 +184,7 @@ def run_tool_call(call: dict, resolution, tools_by_name: dict) -> ToolMessage:
 # ---------------------------------------------------------------- dependent: node
 
 def act(state: JarvisState) -> JarvisState:
-    """Takes one step: a resume merge, or a model turn.
-
-    A resume (clarifying_transcript or approval_response present) only
-    updates tool_resolutions for the pending call and checks what is still
-    waiting; it never touches the model. Every other call is an ordinary
-    model turn: the first one lays down the system prompt and the
-    instruction, every later one just adds the model's reply.
-    """
+    """Takes one step: resolves a pending human answer, or runs an ordinary model turn."""
     messages = state.get("messages") or []
     route = state.get("route")
 
@@ -243,15 +206,13 @@ def act(state: JarvisState) -> JarvisState:
 
         next_pending = first_unresolved(resolutions, last.tool_calls)
         if next_pending is not None:
-            # Another call is still waiting on a human answer. Announce it and
-            # pause again, same as the first time.
+            # Another call still needs a human answer.
             output, awaiting = _awaiting_for(next_pending)
             result["output"] = output
             result["awaiting"] = awaiting
             result["session_active"] = True
         else:
-            # Nothing left to ask. should_continue sends this on to act_tools.
-            result["awaiting"] = None
+            result["awaiting"] = None  # Nothing left to ask.
         _speak_if_act(route, result)
         return result
 
@@ -269,15 +230,12 @@ def act(state: JarvisState) -> JarvisState:
 
     turns = state.get("model_turns", 0)
 
-    # Past the budget, restate the instruction and tell the model to wrap up.
-    # The instruction goes back in because by now it is several turns up the
-    # history, behind the tool results.
+    # Past the budget: restate the instruction and tell the model to wrap up.
     nudge = []
     if turns >= TOOL_TURNS:
         nudge = [HumanMessage(content=f"{NUDGE}\n\n{build_human_message(transcript, state.get('selection') or '')}")]
 
-    # Safety path: the model ignored the nudge for long enough to reach the hard
-    # cap, so this last turn answers with no tools bound.
+    # At the hard cap, answer with no tools bound.
     model = llm if turns + 1 >= MAX_TURNS else model_with_tools
     mode, response = stream_act(model, messages + nudge, route)
 
@@ -289,25 +247,19 @@ def act(state: JarvisState) -> JarvisState:
 
         pending_call = first_unresolved(resolutions, response.tool_calls)
         if pending_call is not None:
-            # ask_clarifying_question or an irreversible tool. Caught here,
-            # not in the tool node, because neither should run until a human
-            # answers: a question needs a spoken reply, an irreversible tool
-            # needs the approval hotkey.
+            # Needs a human answer before it can run.
             output, awaiting = _awaiting_for(pending_call)
             result["output"] = output
             result["awaiting"] = awaiting
             result["session_active"] = True
         else:
-            # Every call is already safe to run. should_continue sends this
-            # turn to act_tools. 
-            result["awaiting"] = None
+            result["awaiting"] = None  # Every call is safe to run.
 
     elif mode == "text":
         result["output"] = response.text
         result["session_active"] = False
         if route == "compose":
-            # The text is already at the cursor, typed live. final_text is
-            # kept only as a record of what was written, nothing reads it.
+            # Already typed live; kept only as a record.
             result["final_text"] = response.text
 
     _speak_if_act(route, result)
@@ -333,12 +285,7 @@ def act_tools(state: JarvisState) -> JarvisState:
 # ---------------------------------------------------------------- dependent: routing
 
 def should_continue_act(state: JarvisState) -> str:
-    """Ends on a pause or a finished answer, else sends a resolved turn to act_tools.
-
-    No turn-count check here: act() already enforces MAX_TURNS by unbinding
-    the tools on the hard-cap turn, so a message with tool_calls is always
-    one that is safe to run.
-    """
+    """Ends on a pause or a finished answer, else sends a resolved turn to act_tools."""
     if state.get("awaiting"):
         return "end"
 

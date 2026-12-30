@@ -11,13 +11,8 @@ class PushToTalkTrigger:
 
     def __init__(self, hotkey: str) -> None:
         self._hotkey = hotkey
-
-        # Shared light switch across threads:
-        # False (OFF) by default -> .set() turns ON -> .clear() turns OFF
-        self._pressed = threading.Event()
-
-        # Used to ignore our own simulated 'ctrl+v' paste keystrokes
-        self._paused = False
+        self._pressed = threading.Event()  # Set while the hotkey is held.
+        self._paused = False  # True while the hotkey should be ignored, e.g. during our own paste.
 
     def start(self) -> None:
         """Starts the background OS keyboard listener."""
@@ -25,10 +20,8 @@ class PushToTalkTrigger:
         keyboard.on_release_key(self._hotkey, self._on_release)
 
     def _on_press(self, event) -> None:
-        """Runs on keyboard's background thread whenever the hotkey goes down."""
-        # 'keyboard' passes an 'event' object we don't need.
-        # Only flip the switch ON if we aren't currently pasting.
-        if not self._paused:
+        """Runs on keyboard's background thread when the hotkey goes down."""
+        if not self._paused:  # Ignore while paused, e.g. during our own paste.
             self._pressed.set()
 
     def _on_release(self, event) -> None:
@@ -50,16 +43,14 @@ class PushToTalkTrigger:
         return self._pressed.is_set()
 
     def force_release(self) -> None:
-        """Allows main.py to stop recording early (e.g., max duration timeout)."""
+        """Releases the hotkey programmatically, without a physical key release."""
         self._pressed.clear()
 
 
 class ApprovalHotkey:
-    """Listens for a one-shot approval key and exposes what was pressed.
+    """Listens for a one-shot approval key and exposes whether it was pressed.
 
-    Separate from the push-to-talk trigger on purpose. The transcript is the same
-    ASR that mishears, so a spoken "yes" must not be able to approve a git push.
-    A dedicated key is a channel the model cannot hallucinate.
+    Separate from the push-to-talk trigger: a misheard "yes" must not approve a tool.
     """
 
     def __init__(self, hotkey: str) -> None:
@@ -98,10 +89,9 @@ def wait_for_decision(approval: ApprovalHotkey, rejection: ApprovalHotkey) -> bo
         time.sleep(0.05)
 
 
-# The one shared trigger. The keyboard library fires once per key press, so
-# main and the graph nodes have to read the same instance.
+# Shared instances: the keyboard library fires once per key press.
 trigger = PushToTalkTrigger(settings.hotkey)
 
-# The two shared approval keys, read by tools that need a human before they run.
+# Read by tools that need a human before they run.
 approval = ApprovalHotkey(settings.approval_hotkey)
 rejection = ApprovalHotkey(settings.rejection_hotkey)
