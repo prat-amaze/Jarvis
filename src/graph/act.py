@@ -1,4 +1,5 @@
-"""The act node: a tool-using agent that performs the task or asks what it's missing."""
+"""The act node: a tool-using agent that performs the task, writes it, or speaks it."""
+import keyboard
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_google_genai import ChatGoogleGenerativeAI
@@ -23,13 +24,26 @@ MAX_TURNS = 10
 # anything outside the conversation, so neither needs approval.
 IRREVERSIBLE_TOOLS: list[str] = []
 
-SYSTEM_PROMPT = """You are Jarvis, a voice AI assistant. Most of what reaches you here needs a tool, but not everything does: a greeting, thanks, or plain chit-chat just gets a natural spoken reply, no tool call needed.
+SYSTEM_PROMPT = """You are Jarvis, a voice AI assistant. Most of what reaches you here needs a tool, but not everything does: a greeting, thanks, or plain chit-chat just gets a natural reply, no tool call needed.
 
 When the task does need a tool, use the ones you have. Call read_memory when you need a fact about the user, with keys copied from the index.
 
 When something required to finish is missing or ambiguous, and you cannot reasonably guess it, call ask_clarifying_question with a short, natural question. Do this only when you truly cannot proceed without the answer.
+"""
 
-When you're done, or when there is simply nothing to do, reply with plain text: the result, a short confirmation, or just a natural response. This text is spoken aloud, not typed, so write it the way you would say it out loud. No markdown, no bullet points, no code fences.
+# Appended once the model is ready to give its final answer. Which one is
+# picked depends on the route: compose is a piece of writing that gets typed
+# out verbatim, act is a spoken reply.
+COMPOSE_SUFFIX = """When you are ready to give your final answer, output only the finished text. No preamble, no explanation, no quotes around it, no markdown code fences.
+
+The instruction says what to write. When a selection is given, it is the source material: work from it and keep what still fits, rather than starting over. When there is no selection, write from scratch.
+
+Use what you know about the user only where it is relevant, and never refer to it or say where the facts came from. Never invent a fact, metric, date, name, or link that is not in the instruction, the selection, or what you have read.
+
+Return only what the instruction asks for. Do not add a notes section, alternatives, or any other extra content unless the instruction explicitly asks for it. When notes are asked for, they are for what the user still needs to do or decide, such as filling in a placeholder or picking a detail about the recipient, never a description or justification of your own writing choices.
+"""
+
+ACT_SUFFIX = """When you are ready to give your final answer, reply with plain text: the result, a short confirmation, or just a natural response. This text is spoken aloud, not typed, so write it the way you would say it out loud. No markdown, no bullet points, no code fences.
 """
 
 BUDGET = (
@@ -69,12 +83,19 @@ llm = ChatGoogleGenerativeAI(
 # Every turn runs with the tools bound, so the cached prefix never changes.
 model_with_tools = llm.bind_tools(TOOLS)
 
+# Seconds between keystrokes when typing a compose-routed answer live. Without
+# this, a whole chunk lands at once and the gap before the next one reads as
+# a stutter; this paces it character by character instead.
+TYPE_DELAY_SECONDS = 0.08
+
 
 # ---------------------------------------------------------------- leaf: prompts
 
-def build_system_message() -> str:
-    """The system prompt, the turn budget, and the memory that is always in context."""
-    parts = [SYSTEM_PROMPT, BUDGET]
+def build_system_message(route: str) -> str:
+    """The system prompt, the route's finishing instructions, the turn budget, and
+    the memory that is always in context."""
+    suffix = COMPOSE_SUFFIX if route == "compose" else ACT_SUFFIX
+    parts = [SYSTEM_PROMPT, suffix, BUDGET]
     prefix = load_memory_prefix()
     if prefix:
         parts.append(prefix)
@@ -92,12 +113,14 @@ def build_human_message(transcript: str, selection: str) -> str:
 
 # ---------------------------------------------------------------- leaf: streaming
 
-def stream_act(model, messages):
-    """Streams one model turn, same tool-vs-text split as compose's stream_and_type.
+def stream_act(model, messages, route: str):
+    """Streams one model turn, same tool-vs-text split compose used to use.
 
-    v1 only accumulates: it does not type or speak anything as chunks arrive.
-    Swapping in live TTS later means adding a call where the comment below
-    marks it, not rewriting this function.
+    A compose-routed text turn is typed live, chunk by chunk, same as compose
+    always did: by the time it stops streaming the answer is already at the
+    cursor. Any other route only accumulates for now, since there is no TTS
+    yet to speak it live; swapping that in later means adding a call where
+    the comment below marks it, not rewriting this function.
 
     Returns (mode, response). mode is "tool" or "text". response is the merged
     chunk, shaped the same way invoke() response would be, so the caller can
@@ -114,7 +137,10 @@ def stream_act(model, messages):
             elif chunk.text:
                 mode = "text"
 
-        # TTS hook: once mode == "text", speak chunk.text here as it arrives.
+        if mode == "text" and chunk.text:
+            if route == "compose":
+                keyboard.write(chunk.text, delay=TYPE_DELAY_SECONDS)
+            # TTS hook: route == "act" speaks chunk.text here once TTS exists.
 
     return mode, merged
 
@@ -225,10 +251,12 @@ def act(state: JarvisState) -> JarvisState:
     if not transcript:
         return {}
 
+    route = state.get("route")
+
     opening = []
     if not messages:
         opening = [
-            SystemMessage(content=build_system_message()),
+            SystemMessage(content=build_system_message(route)),
             HumanMessage(content=build_human_message(transcript, state.get("selection") or "")),
         ]
         messages = opening
@@ -245,7 +273,7 @@ def act(state: JarvisState) -> JarvisState:
     # Safety path: the model ignored the nudge for long enough to reach the hard
     # cap, so this last turn answers with no tools bound.
     model = llm if turns + 1 >= MAX_TURNS else model_with_tools
-    mode, response = stream_act(model, messages + nudge)
+    mode, response = stream_act(model, messages + nudge, route)
 
     result = {"messages": opening + nudge + [response], "model_turns": turns + 1}
 
@@ -271,6 +299,10 @@ def act(state: JarvisState) -> JarvisState:
     elif mode == "text":
         result["output"] = response.text
         result["session_active"] = False
+        if route == "compose":
+            # The text is already at the cursor, typed live. final_text is
+            # kept only as a record of what was written, nothing reads it.
+            result["final_text"] = response.text
 
     return result
 

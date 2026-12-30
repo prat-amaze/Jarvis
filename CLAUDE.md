@@ -11,8 +11,14 @@ Push-to-talk dictation works end to end. Hold the hotkey (`right ctrl` by defaul
 `settings.hotkey`), speak, release: Deepgram transcribes you and the text is
 pasted at your cursor.
 
-Compose works end to end as well: the router picks it, the model reads memory
-through a tool, and the finished text is pasted at the cursor.
+Act works end to end too, as a single tool-using agent that both compose and
+act route through (`src/graph/act.py`). The router still classifies
+dictation, compose, or act, but the label only decides delivery: a
+compose-routed answer is typed live at the cursor as it streams, an
+act-routed one is meant to be spoken (no TTS yet, so it just sits in
+`output`). The agent can also pause mid-task to ask a clarifying question or
+wait on the approval/rejection hotkeys before an irreversible tool runs,
+resuming where it left off on the next hotkey press.
 
 Application code:
 
@@ -22,12 +28,12 @@ Application code:
 | `src/graph/state.py` | `JarvisState`, the shared state pool passed between nodes |
 | `src/graph/graph.py` | Builds the graph. One file per node |
 | `src/graph/router.py` | Picks dictation, compose, or act |
-| `src/graph/compose.py` | The compose node, its tool loop, and the memory budget |
+| `src/graph/act.py` | The act agent: the tool loop, clarifying questions, approval pauses, route-based delivery |
 | `src/graph/memory_tools.py` | The memory index, the always-on prefix, the `read_memory` tool |
-| `src/graph/paste.py` | Pastes the transcript at the cursor, resolving vault references |
+| `src/graph/paste.py` | Pastes the dictation transcript at the cursor, resolving vault references |
 | `src/service/stt.py` | Deepgram streaming client |
 | `src/service/sd.py` | Mic capture. The callback only enqueues, a consumer thread sends |
-| `src/service/hotkey.py` | Global hotkey listener, push-to-talk plus approval |
+| `src/service/hotkey.py` | Global hotkey listener: push-to-talk plus the approval and rejection keys |
 | `src/service/overlay.py` | Win32 layered window that plays the listening GIF |
 | `src/service/selection.py` | Reads the highlighted text via a clipboard round trip |
 | `src/memory/memory_schema.py` | Tiers, output models, and the prompts for the memory writer |
@@ -179,7 +185,8 @@ key press, so two instances would never see each other's release.
 for a turn's history, so recent turns are sliced from it rather than kept in a
 second list.
 
-No checkpointer yet.
+No checkpointer yet. `main.py` fills that gap by hand for a paused act
+session: see The act loop.
 
 ### Audio capture
 
@@ -221,16 +228,16 @@ Three labels, one LLM call, no supervisor tier above the loop:
 | Label | Meaning | Does |
 |---|---|---|
 | `dictation` | The transcript is the payload | Paste it verbatim |
-| `compose` | The transcript is an instruction to write | Paste generated text |
-| `act` | The transcript needs a tool the loop owns | Run the agent loop |
+| `compose` | The transcript is an instruction to write | Run the act agent, type the answer live |
+| `act` | The transcript needs a tool, or just a spoken reply | Run the act agent, speak the answer |
 
-**Planned: compose is being folded into act.** Only `dictation` and `act` will
-survive as routes. The router keeps producing `compose` as a label, but both
-`compose` and `act` get sent to the same act agent; the label is kept only to
-decide how the finished output is delivered: `compose` writes it (pastes, like
-today), `act` speaks it (TTS, once that exists). Not built yet. The compose
-node, the compose loop section below, and the table in Current state still
-describe the current code, not this plan.
+`compose` and `act` are not separate nodes. Both run through the same agent,
+`src/graph/act.py`; the label travels in `state.route` and only decides
+delivery once the model gives its final answer: `compose` types it live at
+the cursor chunk by chunk, `act` is meant to be spoken (no TTS yet, so for
+now it just sits in `output`). `compose` is kept as its own label because
+"write this" and "do this" still read as different intents to the user, even
+though one agent and one model handle both.
 
 `answer` is not a label. A question either needs no tool, which is `compose`, or it
 needs one, which is `act`. "Can this be produced from what is already in context"
@@ -239,51 +246,76 @@ is the boundary, not "is this a question."
 `compose` covers both rewriting a selection and writing from scratch. The only
 difference is whether a selection exists, so they should not be separate labels.
 
-Compose reaches memory through the `read_memory` tool in `src/graph/memory_tools.py`,
-not by resolving context before the first call. The retrieval query is whatever the
-model decides it needs.
+The agent reaches memory through the `read_memory` tool in
+`src/graph/memory_tools.py`, not by resolving context before the first call.
+The retrieval query is whatever the model decides it needs.
 
-`act` is one agent with a tool registry, built like Claude Code: the model's tool
-choice is the step, the loop repeats until it stops calling tools. Subagents are a
-tool inside that registry, not a layer above it. A subtask becomes a subagent when
-it needs its own permission scope, its schemas are too large to keep resident, or
-its intermediate output would flood the parent's context. Google Workspace is all
-three. Web search is not, so it starts as a plain tool and is promoted only if it
-earns it.
+The agent is one model with a tool registry, built like Claude Code: the model's
+tool choice is the step, the loop repeats until it stops calling tools. Subagents
+are a tool inside that registry, not a layer above it. A subtask becomes a
+subagent when it needs its own permission scope, its schemas are too large to
+keep resident, or its intermediate output would flood the parent's context.
+Google Workspace is all three. Web search is not, so it starts as a plain tool
+and is promoted only if it earns it.
 
 The router also runs before an act session starts. While a session is active, an
 incoming transcript is the next turn of that session, not a new routing decision.
 This is what keeps "which startup?" followed by "Anthropic" from being classified
 as dictation.
 
-### The compose loop
+### The act loop
 
-Compose is a cycle in the graph, not a Python loop:
+act is a cycle in the graph, not a Python loop:
 
 ```
-compose -> memory_tools -> compose -> ... -> finish -> paste
+act -> act_tools -> act -> ... -> END
 ```
 
-`compose` takes one model turn. `should_continue` sends the turn to the tools while
-the model is still asking for them, and to `finish` once it stops. `finish` reads
-the last message and sets `final_text` for the paste node.
+`act` takes one step: an ordinary model turn, or a resume that merges a human
+answer into the tool-resolution dict without touching the model.
+`should_continue_act` sends a resolved turn on to `act_tools`, and ends the
+graph on a pause or a finished answer. `act_tools` runs every resolved call
+and clears the dict for the next turn.
 
-The tools are bound on every turn, so the cached prefix never changes. Ending the
-reading is the job of a nudge, not of the binding. The system prompt states the
-budget, and once it is spent the nudge goes out as a human message that restates
-the instruction, because by then it is several turns up the history, behind the
-tool results.
+Every tool call the model asks for gets an entry in `tool_resolutions`, keyed
+by call id: `True` once it is safe to run, `False` if the user rejected it,
+the spoken answer if it was a clarifying question, `None` while still
+waiting on one. `ask_clarifying_question` and anything in `IRREVERSIBLE_TOOLS`
+start at `None`; everything else resolves immediately. `first_unresolved`
+always picks the one call still blocking the turn, in the order the model
+asked for them, so only one thing is ever being asked of the user at a time.
+
+A pause sets `output` (what to announce), `awaiting` (`"clarification"` or
+`"approval"`), and `session_active = True`, then ends the graph. There is no
+checkpointer, so `main.py` carries the whole state forward by hand and
+decides which channel to wait on next: push-to-talk for a clarifying answer,
+landed in `clarifying_transcript`; the approval/rejection hotkeys for an
+irreversible tool, landed in `approval_response`. The router's existing
+`session_active` shortcut sends the resumed call straight back to `act`
+without re-classifying it.
+
+The tools are bound on every ordinary model turn, so the cached prefix never
+changes. Ending the reading is the job of a nudge, not of the binding. The
+system prompt states the budget, and once it is spent the nudge goes out as a
+human message that restates the instruction, because by then it is several
+turns up the history, behind the tool results.
 
 The budget is soft. A model that ignores the nudge would loop forever, so there is
-a hard cap as well, and the last permitted turn runs with no tools bound.
+a hard cap as well, and the last permitted turn runs with no tools bound — which is
+also why `should_continue_act` carries no turn-count check of its own: a message
+with tool_calls past the cap cannot exist.
+
+Delivery is decided inside the same streaming loop that reads the model's
+reply: a compose-routed text turn is typed live, chunk by chunk, as it
+streams; an act-routed one only accumulates, since there is no TTS yet to
+speak it live.
 
 ### Latency and efficiency
 
 Two budgets, not one. dictation is one LLM call, the router, and it pastes within
-about a second. compose is one LLM call more for every memory read, so a turn that
-reads memory takes two or three model calls instead of one. act is allowed multiple
-loop turns because the user can leave the keyboard once they stop talking, and the
-paste lands wherever the cursor is when the loop finishes.
+about a second. compose and act share the same agent, so a turn that calls a tool
+takes two or three model calls instead of one; both are allowed multiple loop turns
+because the user can leave the keyboard once they stop talking.
 
 - Prompt caching on the stable prefix: system prompt plus tool schemas. Measured
   400ms warm against 2.7s cold, and cold after idle is the worst place for the
@@ -296,15 +328,19 @@ paste lands wherever the cursor is when the loop finishes.
 - Parallel tool calls in one turn. Free, it is an API property, and it is the
   whole fan-out story.
 - Model tiering only if a measurement says so. Fast small model for tool
-  selection, larger model for compose.
+  selection, larger model for the act agent.
 
 ### Approvals
 
 Jarvis is interactive, so destructive tools ask before they run. The approval
-channel is a separate hotkey, not the transcript, because a misheard "yes" must
-not be able to approve a git push. For irreversible operations, push and delete,
-the tool reads back the exact command and waits for the approval hotkey. Reads are
-never gated.
+channel is two separate hotkeys (`settings.approval_hotkey`,
+`settings.rejection_hotkey`), not the transcript, because a misheard "yes" must
+not be able to approve a git push. A tool name in `IRREVERSIBLE_TOOLS`
+(`src/graph/act.py`) never runs on its own: `act` holds its call in
+`tool_resolutions` as unresolved, announces what it needs approval for in
+`output`, and ends the graph until one of the two keys resolves it to `True` or
+`False`. Reads are never gated, which is why `IRREVERSIBLE_TOOLS` is empty
+today: `read_memory` and `ask_clarifying_question` are both reads, in effect.
 
 Fallback on a low-confidence router is `dictation`. This is known-unsafe: it pastes
 the literal sentence into whatever window has focus. The fix is a clarify step,
