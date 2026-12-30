@@ -86,7 +86,7 @@ model_with_tools = llm.bind_tools(TOOLS)
 # Seconds between keystrokes when typing a compose-routed answer live. Without
 # this, a whole chunk lands at once and the gap before the next one reads as
 # a stutter; this paces it character by character instead.
-TYPE_DELAY_SECONDS = 0.08
+TYPE_DELAY_SECONDS = 0.8
 
 
 # ---------------------------------------------------------------- leaf: prompts

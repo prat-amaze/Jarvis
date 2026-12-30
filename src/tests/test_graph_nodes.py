@@ -90,6 +90,41 @@ def test_router_passes_the_transcript_to_the_model(monkeypatch):
     assert "open my email" in client.calls[0]["input"]
 
 
+def test_router_includes_recent_turns_when_there_is_history(monkeypatch):
+    client = _patch_client(monkeypatch, FakeAnswer("compose", 0.9))
+
+    history = [
+        {"role": "human", "text": "write an email to my cofounder"},
+        {"role": "ai", "text": "Hey, just checking in on..."},
+    ]
+    router({"transcript": "tighten it", "history": history})
+
+    sent = client.calls[0]["input"]
+    assert "human: write an email to my cofounder" in sent
+    assert "ai: Hey, just checking in on..." in sent
+
+
+def test_router_omits_the_recent_turns_block_when_there_is_no_history(monkeypatch):
+    client = _patch_client(monkeypatch, FakeAnswer("dictation", 0.9))
+
+    router({"transcript": "the deployment finished"})
+    assert "Recent turns:" not in client.calls[0]["input"]
+
+
+def test_router_includes_the_selection_when_there_is_one(monkeypatch):
+    client = _patch_client(monkeypatch, FakeAnswer("compose", 0.9))
+
+    router({"transcript": "make it shorter", "selection": "the long original text"})
+    assert "Selected text:\nthe long original text" in client.calls[0]["input"]
+
+
+def test_router_omits_the_selection_block_when_there_is_none(monkeypatch):
+    client = _patch_client(monkeypatch, FakeAnswer("compose", 0.9))
+
+    router({"transcript": "write an email", "selection": ""})
+    assert "Selected text:" not in client.calls[0]["input"]
+
+
 def test_router_skips_the_model_when_a_session_is_active(monkeypatch):
     client = _fake_client(FakeAnswer("dictation", 0.99))
     import graph.router as router_module

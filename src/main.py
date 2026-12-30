@@ -23,6 +23,19 @@ def build_resume_input(last_state: dict, awaiting: str, value) -> dict:
     return {**last_state, field: value}
 
 
+def append_history(history: list[dict], transcript: str, output: str, limit: int) -> list[dict]:
+    """The router's history with this finished task's turns appended, trimmed to limit.
+
+    Only the instruction and the final answer go in, never the tool calls or
+    the mid-task clarifying questions in between: output is empty while a
+    task is still paused, so this is only meant to be called once it is not.
+    """
+    entries = [{"role": "human", "text": transcript}]
+    if output:
+        entries.append({"role": "ai", "text": output})
+    return (history + entries)[-limit:]
+
+
 def capture_utterance(mic, transcriber, overlay) -> str:
     """Records one push-to-talk utterance and returns its transcript."""
     # Start capturing immediately, then open the socket. Audio spoken while it
@@ -76,9 +89,12 @@ def run() -> None:
 
     # No checkpointer yet, so the last invoke() result is kept here by hand.
     # awaiting says what act is paused on, and so which channel to wait on
-    # next: None means the next press starts a fresh task.
+    # next: None means the next press starts a fresh task. history is
+    # separate from that: it survives across finished tasks, not just within
+    # one, so the router can place a follow-up like "tighten it".
     last_state: dict = {}
     awaiting = None
+    history: list[dict] = []
 
     try:
         while True:
@@ -96,7 +112,7 @@ def run() -> None:
                 if awaiting == "clarification":
                     final = app.invoke(build_resume_input(last_state, awaiting, transcript))
                 else:
-                    final = app.invoke({"transcript": transcript, "selection": selection})
+                    final = app.invoke({"transcript": transcript, "selection": selection, "history": history})
 
                 time.sleep(0.1)
                 trigger.set_paused(False)
@@ -108,6 +124,10 @@ def run() -> None:
             # print(f"final state: {final}")
             last_state = final
             awaiting = final.get("awaiting")
+            if not awaiting:
+                history = append_history(
+                    history, final.get("transcript", ""), final.get("output", ""), settings.router_history_turns
+                )
     finally:
         mic.stop()
         overlay.close()

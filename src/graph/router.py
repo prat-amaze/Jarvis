@@ -13,8 +13,8 @@ ROUTE = "route"
 
 CRITERIA = {
     "dictation": "The user is speaking a sentence to be typed out as is, no question and no task.",
-    "compose": "The user wants text written for them, a draft, reply, email, message or paragraph, or an answer that needs nothing from the machine.",
-    "act": "The task can be normal chit chat or might need a tool: open a file or app, run a command, search the web, or look something up in memory.",
+    "compose": "The deliverable is a piece of writing to type out at the cursor: a draft, a reply, an edit to the selected text, a message, a paragraph. It is meant to be read where it lands, not heard.",
+    "act": "Everything else: a task that needs a tool, a question to answer out loud, a greeting, or chit chat. The reply is meant to be heard, not typed.",
 }
 
 FEW_SHOT = """Classify the utterance into one route.
@@ -26,8 +26,9 @@ FEW_SHOT = """Classify the utterance into one route.
 "draft a cold linkedin message to the founder of this startup" -> compose
 "write an email to my manager asking for two more days" -> compose
 "rewrite this paragraph to sound more concise" -> compose
-"what's the difference between rust and go for backend work" -> compose
 
+"hey jarvis, how's it going" -> act
+"what's the difference between rust and go for backend work" -> act
 "open my email" -> act
 "search google for the latest news on ai regulation" -> act
 "open the folder with my tax documents" -> act
@@ -42,14 +43,14 @@ client = genai.Client(
 
 
 def _render_history(history: list[dict]) -> str:
-    """Renders the last few turns so the model can place the utterance.
+    """Renders the recent turns main.py already trimmed to settings.router_history_turns.
 
-    The window is deliberately short. The router only needs enough context to
-    tell an elliptical follow-up apart, not the session. The executor keeps the
-    long history.
+    Without this, "tighten it" right after a finished compose task reads as
+    a dictation-worthy sentence on its own. The last instruction and answer
+    are usually enough to place it as a continuation instead.
     """
     lines = []
-    for turn in history[-settings.router_history_turns:]:
+    for turn in history:
         role = turn.get("role", "user")
         text = turn.get("text", "")
         if text:
@@ -65,9 +66,12 @@ def router(state: JarvisState) -> JarvisState:
         return {"route": "act"}
 
     parts = [FEW_SHOT]
-    history = _render_history(state.get("history", []))
+    history = _render_history(state.get("history") or [])
     if history:
         parts.append(f"Recent turns:\n{history}")
+    selection = state.get("selection")
+    if selection:
+        parts.append(f"Selected text:\n{selection}")
     parts.append(f"Utterance: {state.get('transcript', '')}")
 
     result = client.decisions.create(

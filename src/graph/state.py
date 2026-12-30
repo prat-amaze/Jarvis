@@ -6,6 +6,11 @@ from langgraph.graph.message import add_messages
 
 class JarvisState(TypedDict, total=False):
     transcript: str # The transcript, produced by speech-to-text before the graph runs.
+    # Recent human/ai turns from past tasks, for the router to place an
+    # elliptical follow-up like "tighten it" against. Independent of
+    # messages, which only holds the task in progress. main.py builds this
+    # and trims it to settings.router_history_turns.
+    history: list[dict]
     route: str # The route the router node picked.
     selection: str # The text highlighted in the focused window when the turn started. Empty when nothing was selected.
     system_prompt: str # The system prompt the agent ran with, before any memory was added to it.
