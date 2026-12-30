@@ -224,6 +224,14 @@ Three labels, one LLM call, no supervisor tier above the loop:
 | `compose` | The transcript is an instruction to write | Paste generated text |
 | `act` | The transcript needs a tool the loop owns | Run the agent loop |
 
+**Planned: compose is being folded into act.** Only `dictation` and `act` will
+survive as routes. The router keeps producing `compose` as a label, but both
+`compose` and `act` get sent to the same act agent; the label is kept only to
+decide how the finished output is delivered: `compose` writes it (pastes, like
+today), `act` speaks it (TTS, once that exists). Not built yet. The compose
+node, the compose loop section below, and the table in Current state still
+describe the current code, not this plan.
+
 `answer` is not a label. A question either needs no tool, which is `compose`, or it
 needs one, which is `act`. "Can this be produced from what is already in context"
 is the boundary, not "is this a question."

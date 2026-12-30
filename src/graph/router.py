@@ -14,7 +14,7 @@ ROUTE = "route"
 CRITERIA = {
     "dictation": "The user is speaking a sentence to be typed out as is, no question and no task.",
     "compose": "The user wants text written for them, a draft, reply, email, message or paragraph, or an answer that needs nothing from the machine.",
-    "act": "The task needs a tool: open a file or app, run a command, search the web, or look something up in memory or the vault.",
+    "act": "The task can be normal chit chat or might need a tool: open a file or app, run a command, search the web, or look something up in memory.",
 }
 
 FEW_SHOT = """Classify the utterance into one route.

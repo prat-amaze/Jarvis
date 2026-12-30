@@ -16,5 +16,13 @@ class JarvisState(TypedDict, total=False):
     model_turns: int # Model calls spent on the turn in progress, so a tool loop can be bounded.
     session_active: bool # True while a session is going on, howt key stays paused while it is enabled
     output: str # The text the act loop produced, or the clarification question it wants to ask.
-    pending_approval: dict # The approval channel: an irreversible command waiting on the approval hotkey.
+    # One entry per tool call from the turn in progress, keyed by tool_call_id.
+    # True once it is safe to run, False if the user rejected it, the spoken
+    # answer if it was a clarifying question, None while still waiting on one.
+    tool_resolutions: dict
+    # A resumed utterance that answers act's pending clarifying question. Kept
+    # separate from transcript so the original instruction is not overwritten.
+    clarifying_transcript: str
+    approval_response: bool # True or False from the approval/rejection hotkey, answering act's pending irreversible tool call.
+    awaiting: str # What act is paused on: "clarification" or "approval". Tells main.py which hotkey channel to wait on next.
     final_text: str # Final text to paste at the cursor. Absent when the turn ends in speech only.

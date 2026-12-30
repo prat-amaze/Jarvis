@@ -27,7 +27,8 @@ class Settings(BaseSettings):
     # Trigger
     hotkey: str = "right ctrl"
     # One-shot key that approves an irreversible command during an act session.
-    approval_hotkey: str = "left ctrl"
+    approval_hotkey: str = "right shift"
+    rejection_hotkey: str = "left shift"
     max_utterance_seconds: int = 120
 
     # Deepgram
@@ -46,7 +47,7 @@ class Settings(BaseSettings):
     # History
     # The router's window. The router only needs enough to tell an elliptical
     # follow-up apart, so this is deliberately much smaller than the executor's.
-    router_history_turns: int = 2
+    router_history_turns: int = 5
     # The executor's window: the act loop's session context.
     history_size: int = 20
 

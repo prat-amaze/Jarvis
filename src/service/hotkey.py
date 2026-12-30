@@ -1,4 +1,6 @@
 import threading
+import time
+
 import keyboard
 
 from config import settings
@@ -86,9 +88,20 @@ class ApprovalHotkey:
         return pressed
 
 
+def wait_for_decision(approval: ApprovalHotkey, rejection: ApprovalHotkey) -> bool:
+    """Blocks until whichever of the two keys is pressed first. True for approval."""
+    while True:
+        if approval.was_pressed():
+            return True
+        if rejection.was_pressed():
+            return False
+        time.sleep(0.05)
+
+
 # The one shared trigger. The keyboard library fires once per key press, so
 # main and the graph nodes have to read the same instance.
 trigger = PushToTalkTrigger(settings.hotkey)
 
-# The one shared approval key, read by tools that need a human before they write.
+# The two shared approval keys, read by tools that need a human before they run.
 approval = ApprovalHotkey(settings.approval_hotkey)
+rejection = ApprovalHotkey(settings.rejection_hotkey)
