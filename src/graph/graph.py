@@ -1,4 +1,5 @@
 """The Jarvis graph: nodes plus the edges that connect them."""
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from graph.act import act, act_tools, should_continue_act
@@ -25,4 +26,5 @@ def build_graph():
     builder.add_conditional_edges("act", should_continue_act, {"tools": "act_tools", "end": END})
     builder.add_edge("act_tools", "act")
     builder.add_edge("paste", END)
-    return builder.compile()
+    # One in-memory thread per app run: state persists across invokes, gone on restart.
+    return builder.compile(checkpointer=InMemorySaver())

@@ -54,4 +54,5 @@ Compose's second model call once ran 112 seconds and produced under 300 tokens o
 - **Still open: ~40% of calls fail on the free tier.** 7 of 18 traced calls failed outright with 503 or 504 in testing, and no retry is wired in, so a failed turn currently produces nothing rather than a slow success. A paid tier is the planned fix, not done yet.
 - **Still open: chunk-by-chunk streaming still feels laggy.** Per-character pacing smooths one chunk's reveal, but the gap between chunks is set by whenever the network delivers the next one, and that gap still reads as a stutter.
 
-### with free tier both Judge and compose RPM and RPD model limits are getting in way of prompt enhancer
+### act sends a full system prompt on every fresh task, not just the first
+Still open.

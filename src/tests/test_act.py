@@ -332,7 +332,7 @@ def test_graph_routes_compose_through_act_and_types_live(fake_llm, fake_clipboar
     fake_llm.text = "COMPOSED TEXT"
 
     app = build_graph()
-    result = app.invoke({"transcript": "write an email", "selection": "old text"})
+    result = app.invoke({"transcript": "write an email", "selection": "old text"}, {"configurable": {"thread_id": "test-thread"}})
 
     assert result["route"] == "compose"
     assert result["final_text"] == "COMPOSED TEXT"
@@ -348,7 +348,7 @@ def test_graph_routes_act_through_act_without_typing(fake_llm, fake_clipboard, f
     fake_llm.text = "Done."
 
     app = build_graph()
-    result = app.invoke({"transcript": "open my email", "selection": ""})
+    result = app.invoke({"transcript": "open my email", "selection": ""}, {"configurable": {"thread_id": "test-thread"}})
 
     assert result["route"] == "act"
     assert result["output"] == "Done."
@@ -363,7 +363,7 @@ def test_graph_pastes_the_transcript_on_dictation(fake_clipboard, monkeypatch):
     monkeypatch.setattr(router_module, "client", FakeRouterClient("dictation"))
 
     app = build_graph()
-    result = app.invoke({"transcript": "the deployment finished", "selection": ""})
+    result = app.invoke({"transcript": "the deployment finished", "selection": ""}, {"configurable": {"thread_id": "test-thread"}})
 
     assert result["route"] == "dictation"
     assert "final_text" not in result

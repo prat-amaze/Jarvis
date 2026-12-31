@@ -214,7 +214,7 @@ def test_graph_runs_router_then_paste(monkeypatch, fake_clipboard):
     from graph.graph import build_graph
 
     app = build_graph()
-    result = app.invoke({"transcript": "hello there"})
+    result = app.invoke({"transcript": "hello there"}, {"configurable": {"thread_id": "test-thread"}})
 
     assert result["route"] == "dictation"
     assert fake_clipboard.copied == ["hello there"]

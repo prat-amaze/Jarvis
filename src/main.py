@@ -1,4 +1,5 @@
 import time
+import uuid
 from pathlib import Path
 
 from config import settings
@@ -10,10 +11,10 @@ from service.selection import get_selected_text
 from service.stt import LiveTranscriber
 
 
-def build_resume_input(last_state: dict, awaiting: str, value) -> dict:
-    """The invoke() input that resumes a paused act session, carrying the previous state forward."""
+def build_resume_input(awaiting: str, value) -> dict:
+    """The invoke() input that resumes a paused act session. The checkpointer supplies the rest."""
     field = "clarifying_transcript" if awaiting == "clarification" else "approval_response"
-    return {**last_state, field: value}
+    return {field: value}
 
 
 def capture_utterance(mic, transcriber, overlay) -> str:
@@ -61,15 +62,17 @@ def run() -> None:
     rejection.start()
     print(f"Ready! Hold '{settings.hotkey}' to dictate (Ctrl+C in terminal to quit)...")
 
-    # No checkpointer yet, so state is carried forward here by hand.
-    last_state: dict = {}
+    # One thread for the whole run: generated once here, never per invoke. The
+    # checkpointer keys all persisted state off it, so a fresh process means a
+    # fresh thread_id and nothing carries over from before the restart.
+    config = {"configurable": {"thread_id": str(uuid.uuid4())}}
     awaiting = None
 
     try:
         while True:
             if awaiting == "approval":
                 decision = wait_for_decision(approval, rejection)
-                final = app.invoke(build_resume_input(last_state, awaiting, decision))
+                final = app.invoke(build_resume_input(awaiting, decision), config)
             else:
                 trigger.wait_for_press()
                 transcript = capture_utterance(mic, transcriber, overlay)
@@ -79,9 +82,11 @@ def run() -> None:
                 selection = get_selected_text()  # TODO: deselecting before speech ends?
 
                 if awaiting == "clarification":
-                    final = app.invoke(build_resume_input(last_state, awaiting, transcript))
+                    final = app.invoke(build_resume_input(awaiting, transcript), config)
                 else:
-                    final = app.invoke({"transcript": transcript, "selection": selection})
+                    final = app.invoke(
+                        {"transcript": transcript, "selection": selection, "model_turns": 0}, config
+                    )
 
                 time.sleep(0.1)
                 trigger.set_paused(False)
@@ -90,7 +95,6 @@ def run() -> None:
                 overlay.hide()
 
             # print(f"final state: {final}")
-            last_state = final
             awaiting = final.get("awaiting")
     finally:
         mic.stop()

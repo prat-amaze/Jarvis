@@ -220,15 +220,15 @@ def act(state: JarvisState) -> JarvisState:
     if not transcript:
         return {}
 
+    turns = state.get("model_turns", 0)
+
+    # turns == 0 means a new task: main.py resets it there, never on a resume.
     opening = []
-    if not messages:
+    if turns == 0:
         opening = [
             SystemMessage(content=build_system_message(route)),
             HumanMessage(content=build_human_message(transcript, state.get("selection") or "")),
         ]
-        messages = opening
-
-    turns = state.get("model_turns", 0)
 
     # Past the budget: restate the instruction and tell the model to wrap up.
     nudge = []
@@ -237,7 +237,7 @@ def act(state: JarvisState) -> JarvisState:
 
     # At the hard cap, answer with no tools bound.
     model = llm if turns + 1 >= MAX_TURNS else model_with_tools
-    mode, response = stream_act(model, messages + nudge, route)
+    mode, response = stream_act(model, messages + opening + nudge, route)
 
     result = {"messages": opening + nudge + [response], "model_turns": turns + 1}
 
