@@ -7,6 +7,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from config import settings
 from graph.memory_tools import load_memory_prefix, read_memory
 from graph.state import JarvisState
+from service.hotkey import cancel
 from service.tts import speak
 
 MODEL = "gemini-3.5-flash-lite"
@@ -49,6 +50,28 @@ NUDGE = (
     "You're past your turn budget. Either finish the task now with what you have, "
     "or call ask_clarifying_question if there's something you truly cannot proceed without."
 )
+
+
+# ---------------------------------------------------------------- leaf: cancellation
+
+class TaskCancelled(Exception):
+    """Raised when Esc interrupts a model turn or a tool call mid-run."""
+
+
+def cancelled_state_patch() -> dict:
+    """The update_state() patch that abandons the current task and records the stop.
+
+    Clears everything a paused or running session could have left set, so the next
+    fresh task is not mistaken for a continuation of this one.
+    """
+    return {
+        "session_active": False,
+        "awaiting": None,
+        "tool_resolutions": {},
+        "clarifying_transcript": None,
+        "approval_response": None,
+        "messages": [HumanMessage(content="user stopped the task")],
+    }
 
 
 # ---------------------------------------------------------------- leaf: tools and model
@@ -111,6 +134,9 @@ def stream_act(model, messages, route: str):
     mode = None
     merged = None
     for chunk in model.stream(messages):
+        if cancel.was_pressed():
+            raise TaskCancelled()
+
         merged = chunk if merged is None else merged + chunk
 
         if mode is None:
@@ -274,10 +300,11 @@ def act_tools(state: JarvisState) -> JarvisState:
     last = messages[-1]
     resolutions = state.get("tool_resolutions", {})
 
-    tool_messages = [
-        run_tool_call(call, resolutions.get(call["id"]), TOOLS_BY_NAME)
-        for call in last.tool_calls
-    ]
+    tool_messages = []
+    for call in last.tool_calls:
+        if cancel.was_pressed():
+            raise TaskCancelled()
+        tool_messages.append(run_tool_call(call, resolutions.get(call["id"]), TOOLS_BY_NAME))
 
     return {"messages": tool_messages, "tool_resolutions": {}}
 

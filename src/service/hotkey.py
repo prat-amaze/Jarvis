@@ -79,12 +79,28 @@ class ApprovalHotkey:
         return pressed
 
 
-def wait_for_decision(approval: ApprovalHotkey, rejection: ApprovalHotkey) -> bool:
-    """Blocks until whichever of the two keys is pressed first. True for approval."""
+def wait_for_decision(approval: ApprovalHotkey, rejection: ApprovalHotkey, cancel: ApprovalHotkey) -> str:
+    """Blocks until one of the three keys is pressed: "approved", "rejected", or "cancelled"."""
     while True:
         if approval.was_pressed():
-            return True
+            return "approved"
         if rejection.was_pressed():
+            return "rejected"
+        if cancel.was_pressed():
+            return "cancelled"
+        time.sleep(0.05)
+
+
+def wait_for_press_or_cancel(trigger: PushToTalkTrigger, cancel: ApprovalHotkey) -> bool:
+    """Blocks until the push-to-talk hotkey is held or the cancel key is pressed.
+
+    True for the hotkey. Serves both the idle wait for the next utterance and the
+    wait for a clarifying answer, since both are the same call site in main.py.
+    """
+    while True:
+        if trigger.is_held():
+            return True
+        if cancel.was_pressed():
             return False
         time.sleep(0.05)
 
@@ -95,3 +111,7 @@ trigger = PushToTalkTrigger(settings.hotkey)
 # Read by tools that need a human before they run.
 approval = ApprovalHotkey(settings.approval_hotkey)
 rejection = ApprovalHotkey(settings.rejection_hotkey)
+
+# Stops the current task. Checked both mid-run (between chunks and tool calls)
+# and during the approval/clarification waits.
+cancel = ApprovalHotkey(settings.cancel_hotkey)

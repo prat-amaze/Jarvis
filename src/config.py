@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     hotkey: str = "right ctrl"
     approval_hotkey: str = "right shift"  # Approves an irreversible tool during an act session.
     rejection_hotkey: str = "left shift"
+    cancel_hotkey: str = "esc"  # Stops the current task, running or paused.
     max_utterance_seconds: int = 120
 
     # Deepgram

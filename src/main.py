@@ -3,10 +3,11 @@ import uuid
 from pathlib import Path
 
 from config import settings
-from graph.graph import build_graph
-from service.hotkey import approval, rejection, trigger, wait_for_decision
+from graph.act import TaskCancelled, cancelled_state_patch
+from graph.graph import build_graphFI
+from service.hotkey import approval, cancel, rejection, trigger, wait_for_decision, wait_for_press_or_cancel
 from service.overlay import ListeningOverlay, load_gif_frames
-from service.sd import MicStream
+from service.sd import MicStreamN
 from service.selection import get_selected_text
 from service.stt import LiveTranscriber
 
@@ -15,6 +16,15 @@ def build_resume_input(awaiting: str, value) -> dict:
     """The invoke() input that resumes a paused act session. The checkpointer supplies the rest."""
     field = "clarifying_transcript" if awaiting == "clarification" else "approval_response"
     return {field: value}
+
+
+def invoke_or_cancel(app, input_dict: dict, config: dict):
+    """Runs one invoke(), or None if Esc interrupted it mid-run and the checkpoint was cleared."""
+    try:
+        return app.invoke(input_dict, config)
+    except TaskCancelled:
+        app.update_state(config, cancelled_state_patch())
+        return None
 
 
 def capture_utterance(mic, transcriber, overlay) -> str:
@@ -60,6 +70,7 @@ def run() -> None:
     trigger.start()
     approval.start()
     rejection.start()
+    cancel.start()
     print(f"Ready! Hold '{settings.hotkey}' to dictate (Ctrl+C in terminal to quit)...")
 
     # One thread for the whole run: generated once here, never per invoke. The
@@ -71,31 +82,41 @@ def run() -> None:
     try:
         while True:
             if awaiting == "approval":
-                decision = wait_for_decision(approval, rejection)
-                final = app.invoke(build_resume_input(awaiting, decision), config)
-            else:
-                trigger.wait_for_press()
-                transcript = capture_utterance(mic, transcriber, overlay)
-
-                # Pause the hotkey so our own paste shortcut doesn't start a new recording.
-                trigger.set_paused(True)
-                selection = get_selected_text()  # TODO: deselecting before speech ends?
-
-                if awaiting == "clarification":
-                    final = app.invoke(build_resume_input(awaiting, transcript), config)
+                decision = wait_for_decision(approval, rejection, cancel)
+                if decision == "cancelled":
+                    app.update_state(config, cancelled_state_patch())
+                    final = None
                 else:
-                    final = app.invoke(
-                        {"transcript": transcript, "selection": selection, "model_turns": 0}, config
-                    )
+                    final = invoke_or_cancel(app, build_resume_input(awaiting, decision == "approved"), config)
+            else:
+                pressed = wait_for_press_or_cancel(trigger, cancel)
+                if not pressed:
+                    # Esc during a clarification wait abandons it. Esc while idle is a no-op.
+                    if awaiting:
+                        app.update_state(config, cancelled_state_patch())
+                    final = None
+                else:
+                    transcript = capture_utterance(mic, transcriber, overlay)
 
-                time.sleep(0.1)
-                trigger.set_paused(False)
+                    # Pause the hotkey so our own paste shortcut doesn't start a new recording.
+                    trigger.set_paused(True)
+                    selection = get_selected_text()  # TODO: deselecting before speech ends?
 
-                # Keep the overlay up until the graph finishes.
-                overlay.hide()
+                    if awaiting == "clarification":
+                        final = invoke_or_cancel(app, build_resume_input(awaiting, transcript), config)
+                    else:
+                        final = invoke_or_cancel(
+                            app, {"transcript": transcript, "selection": selection, "model_turns": 0}, config
+                        )
+
+                    time.sleep(0.1)
+                    trigger.set_paused(False)
+
+                    # Keep the overlay up until the graph finishes.
+                    overlay.hide()
 
             # print(f"final state: {final}")
-            awaiting = final.get("awaiting")
+            awaiting = final.get("awaiting") if final else None
     finally:
         mic.stop()
         overlay.close()

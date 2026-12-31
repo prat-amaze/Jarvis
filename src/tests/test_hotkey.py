@@ -1,6 +1,13 @@
 """Tests for src.service.hotkey."""
 
-from service.hotkey import ApprovalHotkey, PushToTalkTrigger, approval, trigger
+from service.hotkey import (
+    ApprovalHotkey,
+    PushToTalkTrigger,
+    approval,
+    trigger,
+    wait_for_decision,
+    wait_for_press_or_cancel,
+)
 
 
 def _press(t):
@@ -112,3 +119,35 @@ def test_module_level_approval_is_shared():
 
     assert hotkey.approval is hotkey.approval
     assert isinstance(approval, ApprovalHotkey)
+
+
+def test_wait_for_decision_returns_approved():
+    a, r, c = ApprovalHotkey("right alt"), ApprovalHotkey("left alt"), ApprovalHotkey("esc")
+    a._on_press(None)
+    assert wait_for_decision(a, r, c) == "approved"
+
+
+def test_wait_for_decision_returns_rejected():
+    a, r, c = ApprovalHotkey("right alt"), ApprovalHotkey("left alt"), ApprovalHotkey("esc")
+    r._on_press(None)
+    assert wait_for_decision(a, r, c) == "rejected"
+
+
+def test_wait_for_decision_returns_cancelled():
+    a, r, c = ApprovalHotkey("right alt"), ApprovalHotkey("left alt"), ApprovalHotkey("esc")
+    c._on_press(None)
+    assert wait_for_decision(a, r, c) == "cancelled"
+
+
+def test_wait_for_press_or_cancel_returns_true_when_hotkey_pressed():
+    t = PushToTalkTrigger("right ctrl")
+    c = ApprovalHotkey("esc")
+    _press(t)
+    assert wait_for_press_or_cancel(t, c) is True
+
+
+def test_wait_for_press_or_cancel_returns_false_when_cancelled():
+    t = PushToTalkTrigger("right ctrl")
+    c = ApprovalHotkey("esc")
+    c._on_press(None)
+    assert wait_for_press_or_cancel(t, c) is False

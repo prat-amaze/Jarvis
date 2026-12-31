@@ -24,6 +24,8 @@ def speak(text: str) -> None:
         encoding="linear16",
         sample_rate=SAMPLE_RATE,
         container="none",
+        speed=0.85,
+        expressivity=1,
     ))
     samples = np.frombuffer(audio, dtype=np.int16)
     sd.play(samples, SAMPLE_RATE)
