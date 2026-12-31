@@ -42,10 +42,10 @@ client = genai.Client(
 )
 
 
-def _render_history(history: list) -> str:
-    """Renders the last settings.router_history_turns messages of the previous task."""
+def _render_history(messages: list) -> str:
+    """Renders the last settings.router_history_turns messages of the conversation so far."""
     lines = []
-    for message in history[-settings.router_history_turns:]:
+    for message in messages[-settings.router_history_turns:]:
         role = getattr(message, "type", "human")
         if role == "system":
             continue
@@ -69,7 +69,7 @@ def router(state: JarvisState) -> JarvisState:
         return {"route": "act"}
 
     parts = [FEW_SHOT]
-    history = _render_history(state.get("history") or [])
+    history = _render_history(state.get("messages") or [])
     if history:
         parts.append(f"Recent turns:\n{history}")
     selection = state.get("selection")

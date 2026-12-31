@@ -357,8 +357,32 @@ which does not exist yet. Flagged, not fixed.
 
 ### Memory node
 
-Memory is not a router label. It is a final node that runs after the task completes
-and reviews the whole session, writing anything worth keeping to `Memory/`.
+Not built yet. Planned as a `remember` node with two triggers, not one:
+
+1. **Background.** After a task completes, a step reviews the session's
+   `messages` and writes anything durable worth keeping to `Memory/`, the
+   way `src/memory/memory_writer.py` already does for an imported export,
+   but driven by a live session instead of a one-time import. This one is
+   not a router label: it runs regardless of what route the task took.
+2. **Explicit ask.** "Remember that I prefer short emails" is its own route,
+   `remember`, picked by the router next to `dictation`/`compose`/`act`,
+   not something `act` infers mid-task.
+
+## Open items
+
+Not built yet, kept here so a future session has a backlog instead of a cold
+start.
+
+- The `remember` node above.
+- Filesystem tools for the act agent (the "Safe Shell Opener" allowlisted-command
+  idea from `project_docs/functional_requirements.txt`).
+- Web search / browsing tools for the act agent. Needs a decision on approach
+  before building — a plain search API, or browser automation. Explore
+  "blood browser" (a specific repo, not a typo) for this.
+- Google Workspace access (Gmail, Calendar, Drive) for the act agent. Already
+  flagged under "Routing and the act loop" as a subagent candidate, not a
+  plain tool: its own permission scope, large tool schemas, and intermediate
+  output are all reasons it needs that layer.
 
 ## Conventions
 

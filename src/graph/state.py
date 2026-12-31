@@ -6,7 +6,6 @@ from langgraph.graph.message import add_messages
 
 class JarvisState(TypedDict, total=False):
     transcript: str  # The transcript from speech-to-text.
-    history: list  # The previous finished task's messages, for the router.
     route: str  # The route the router node picked.
     selection: str  # Text highlighted in the focused window, empty if none.
     system_prompt: str  # The system prompt the agent ran with.

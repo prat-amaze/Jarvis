@@ -64,7 +64,6 @@ def run() -> None:
     # No checkpointer yet, so state is carried forward here by hand.
     last_state: dict = {}
     awaiting = None
-    history: list = []
 
     try:
         while True:
@@ -82,7 +81,7 @@ def run() -> None:
                 if awaiting == "clarification":
                     final = app.invoke(build_resume_input(last_state, awaiting, transcript))
                 else:
-                    final = app.invoke({"transcript": transcript, "selection": selection, "history": history})
+                    final = app.invoke({"transcript": transcript, "selection": selection})
 
                 time.sleep(0.1)
                 trigger.set_paused(False)
@@ -93,8 +92,6 @@ def run() -> None:
             # print(f"final state: {final}")
             last_state = final
             awaiting = final.get("awaiting")
-            if not awaiting:
-                history = final.get("messages", [])
     finally:
         mic.stop()
         overlay.close()

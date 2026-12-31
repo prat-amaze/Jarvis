@@ -100,7 +100,7 @@ def test_router_includes_recent_turns_when_there_is_history(monkeypatch):
         HumanMessage(content="write an email to my cofounder"),
         AIMessage(content="Hey, just checking in on..."),
     ]
-    router({"transcript": "tighten it", "history": history})
+    router({"transcript": "tighten it", "messages": history})
 
     sent = client.calls[0]["input"]
     assert "human: write an email to my cofounder" in sent
@@ -120,7 +120,7 @@ def test_router_shows_a_clarifying_question_and_its_recorded_answer(monkeypatch)
         ]),
         ToolMessage(content="the Sherlock project", tool_call_id="call-1"),
     ]
-    router({"transcript": "tell them it's delayed", "history": history})
+    router({"transcript": "tell them it's delayed", "messages": history})
 
     sent = client.calls[0]["input"]
     assert "ai: Which project?" in sent
@@ -139,7 +139,7 @@ def test_router_shows_every_call_in_a_parallel_tool_call_turn(monkeypatch):
             {"name": "ask_clarifying_question", "args": {"question": "Which team?"}, "id": "call-2", "type": "tool_call"},
         ]),
     ]
-    router({"transcript": "tell them tomorrow", "history": history})
+    router({"transcript": "tell them tomorrow", "messages": history})
 
     sent = client.calls[0]["input"]
     assert "ai: called read_memory" in sent
@@ -157,7 +157,7 @@ def test_router_only_keeps_the_last_router_history_turns_messages(monkeypatch):
     monkeypatch.setattr(settings, "router_history_turns", 2)
 
     history = [HumanMessage(content=f"turn {i}") for i in range(5)]
-    router({"transcript": "x", "history": history})
+    router({"transcript": "x", "messages": history})
 
     sent = client.calls[0]["input"]
     assert "turn 3" in sent and "turn 4" in sent
