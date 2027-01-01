@@ -2,7 +2,8 @@
 import keyboard
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
-from langchain_google_genai import ChatGoogleGenerativeAI
+# from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_cloudflare import ChatCloudflareWorkersAI
 
 from config import settings
 from graph.memory_tools import load_memory_prefix, read_memory
@@ -10,7 +11,8 @@ from graph.state import JarvisState
 from service.hotkey import cancel
 from service.tts import speak
 
-MODEL = "gemini-3.5-flash-lite"
+# MODEL = "gemini-3.5-flash-lite"
+MODEL = "@cf/qwen/qwen3.8-27b"
 
 # Soft budget before the nudge tells the model to wrap up.
 TOOL_TURNS = 5
@@ -89,11 +91,17 @@ def ask_clarifying_question(question: str) -> str:
 TOOLS = [read_memory, ask_clarifying_question]
 
 # Same config on every turn, so the cached prefix never changes.
-llm = ChatGoogleGenerativeAI(
+# llm = ChatGoogleGenerativeAI(
+#     model=MODEL,
+#     api_key=settings.gemini_api_key,
+#     thinking_level="minimal",
+#     timeout=120, max_retries=1,
+# )
+llm = ChatCloudflareWorkersAI(
     model=MODEL,
-    api_key=settings.gemini_api_key,
-    thinking_level="minimal",
-    timeout=120, max_retries=1,
+    account_id=settings.cf_account_id,
+    api_token=settings.cf_api_token,
+    model_kwargs={"reasoning_effort": "low"},
 )
 model_with_tools = llm.bind_tools(TOOLS)  # Tools stay bound every turn, same reason.
 
@@ -251,10 +259,13 @@ def act(state: JarvisState) -> JarvisState:
     # turns == 0 means a new task: main.py resets it there, never on a resume.
     opening = []
     if turns == 0:
-        opening = [
-            SystemMessage(content=build_system_message(route)),
-            HumanMessage(content=build_human_message(transcript, state.get("selection") or "")),
-        ]
+        human = HumanMessage(content=build_human_message(transcript, state.get("selection") or ""))
+        if messages:
+            # The thread already has a system message from an earlier task.
+            # Cloudflare Workers AI rejects a second one mid-conversation.
+            opening = [human]
+        else:
+            opening = [SystemMessage(content=build_system_message(route)), human]
 
     # Past the budget: restate the instruction and tell the model to wrap up.
     nudge = []

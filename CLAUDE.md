@@ -374,6 +374,9 @@ Not built yet, kept here so a future session has a backlog instead of a cold
 start.
 
 - The `remember` node above.
+- A small real-LLM regression suite for the act agent (streaming shape, single
+  and parallel tool calls), run by hand on model/provider changes, not on
+  every commit.
 - Filesystem tools for the act agent (the "Safe Shell Opener" allowlisted-command
   idea from `project_docs/functional_requirements.txt`).
 - Web search / browsing tools for the act agent. Needs a decision on approach
