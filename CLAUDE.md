@@ -187,8 +187,11 @@ key press, so two instances would never see each other's release.
 for a turn's history, so recent turns are sliced from it rather than kept in a
 second list.
 
-No checkpointer yet. `main.py` fills that gap by hand for a paused act
-session: see The act loop.
+`graph.py` compiles with an `InMemorySaver` checkpointer, keyed by one
+`thread_id` per process run (`main.py`): `messages` and the rest of state
+persist across separate invokes, gone on restart. `main.py` still tracks
+`awaiting` itself to decide which hotkey channel to wait on next: see The act
+loop.
 
 ### Audio capture
 
@@ -279,6 +282,14 @@ answer into the tool-resolution dict without touching the model.
 graph on a pause or a finished answer. `act_tools` runs every resolved call
 and clears the dict for the next turn.
 
+The act agent's model is Cloudflare Workers AI's `qwen3.8-27b`
+(`src/graph/act.py`); the prior `ChatGoogleGenerativeAI` wiring is commented
+out in place, not deleted. A system message is only added on a thread's very
+first task, never on every new one: the checkpointer carries `messages`
+across separate invokes, so a second task's fresh system message would land
+mid-conversation, and Cloudflare's endpoint rejects any system message that
+isn't first — unlike Gemini, which tolerated one per task.
+
 Every tool call the model asks for gets an entry in `tool_resolutions`, keyed
 by call id: `True` once it is safe to run, `False` if the user rejected it,
 the spoken answer if it was a clarifying question, `None` while still
@@ -288,9 +299,10 @@ always picks the one call still blocking the turn, in the order the model
 asked for them, so only one thing is ever being asked of the user at a time.
 
 A pause sets `output` (what to announce), `awaiting` (`"clarification"` or
-`"approval"`), and `session_active = True`, then ends the graph. There is no
-checkpointer, so `main.py` carries the whole state forward by hand and
-decides which channel to wait on next: push-to-talk for a clarifying answer,
+`"approval"`), and `session_active = True`, then ends the graph. The
+checkpointer carries the graph state forward between invokes; `main.py` only
+tracks `awaiting` itself, to decide which channel to wait on next: push-to-talk
+for a clarifying answer,
 landed in `clarifying_transcript`; the approval/rejection hotkeys for an
 irreversible tool, landed in `approval_response`. The router's existing
 `session_active` shortcut sends the resumed call straight back to `act`

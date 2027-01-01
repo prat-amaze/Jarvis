@@ -7,23 +7,26 @@ Better Wispr Flow
 Memory
     Setup includes extracting memory from claude and chatgpt and giving their path to Jarvis which would create initial Memory including profile.md and index.md, links.json and prompts.json
     JSON Link & Prompt Vault: Store exact URLs (LinkedIn, Calendly, portfolio) and reusable prompt templates with deterministic lookup.
-    # Cold-Start Style Extractor: Generate an initial profile.md on startup if file does not exists with handful of initial placeholders
-    Edit-Diff Preference Learning: Compare AI drafts against final user edits and propose durable rules after repeated patterns.
-    # Scoped Style Overrides: Apply different tone, length, and formatting rules per channel (email, chat, prompt) and audience.
     Voice-Triggered Memory Writes: Save explicit preferences on command into a local MEMORY.md file.
     Session Working Context: Track short-lived task state (active topic, recent recipients) separately from permanent memory.
+    summarize messages at a threshold token limit
+    update_memory(explicit ask, bg job)
 
 Assistant
-    Safe Shell Opener: Run allowlisted commands to open files, folders, or apps, with confirmation for anything outside the allowlist.
-    Grounded Web Search: Fetch current facts or links on request and paste concise summaries with source URLs.    
-    plan day
-    # Voice-Guided Browser Form Filler: Trigger via button/hotkey and speak instructions to fill fields on the open webpage one by one (using vault data and memory where relevant, with confirmation before submit).
-
+    Safe Shell Opener: Run allowlisted commands to open files, folders, or apps, close one by name with confirmation for anything outside the allowlist.
+    System Control: Adjust volume, mute, lock the screen, sleep or shut down, and take a screenshot on voice command.
+    Local Scratch Notes: Append quick notes or todo items to a local file on command.
+    Grounded Web Search: Fetch current facts or links on request and paste concise summaries with source URLs.
 
 Miscellaneous
     Conflict & Staleness Checks: Flag outdated links, role titles, or contradictory rules before pasting.
     Local Audit Log: Log transcript -> intent -> memory/tool -> output in JSON.
 
 Future Developments
+    Voice-Guided Browser Form Filler: Trigger via button/hotkey and speak instructions to fill fields on the open webpage one by one (using vault data and memory where relevant, with confirmation before submit).
+    Last-Resort Shell Runner: Run an arbitrary PowerShell command as a fallback when no other tool fits, always gated on approval, with the spoken approval naming the actual command, not just the tool.
     App-Aware Output Presets: Match output structure automatically to the target app (short for chat, structured for email, raw for notes).
     Undo Stack: Keep recent pasted outputs for quick revert.
+    Edit-Diff Preference Learning: Compare AI drafts against final user edits and propose durable rules after repeated patterns.
+    Media Controls: Play, pause, or skip media playback.
+    Scheduling Tool: Set a reminder, an alarm, or a task to run at a given time, and act on it when it's due.

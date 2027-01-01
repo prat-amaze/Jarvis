@@ -21,7 +21,10 @@ TOOL_TURNS = 5
 MAX_TURNS = 10
 
 # Tool names that must not run until the approval hotkey confirms them.
-IRREVERSIBLE_TOOLS: list[str] = []
+IRREVERSIBLE_TOOLS: list[str] = [
+    "close_app", "edit_file", "write_file",
+    "lock_screen", "sleep_pc", "shutdown_pc", "take_screenshot",
+]
 
 SYSTEM_PROMPT = """You are Jarvis, a voice AI assistant. Most of what reaches you here needs a tool, but not everything does: a greeting, thanks, or plain chit-chat just gets a natural reply, no tool call needed.
 

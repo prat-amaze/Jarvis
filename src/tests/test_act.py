@@ -111,6 +111,16 @@ def fake_llm(monkeypatch):
     return llm
 
 
+# ---------------------------------------------------------------- irreversible tools
+
+def test_irreversible_tools_includes_every_destructive_filesystem_and_system_tool():
+    expected = {
+        "close_app", "edit_file", "write_file",
+        "lock_screen", "sleep_pc", "shutdown_pc", "take_screenshot",
+    }
+    assert set(act_module.IRREVERSIBLE_TOOLS) == expected
+
+
 # ---------------------------------------------------------------- resolutions
 
 def test_build_resolutions_marks_safe_calls_true_and_special_calls_none():
