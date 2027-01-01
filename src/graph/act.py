@@ -2,17 +2,23 @@
 import keyboard
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
-# from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_cloudflare import ChatCloudflareWorkersAI
+from langchain_google_genai import ChatGoogleGenerativeAI
+# from langchain_cloudflare import ChatCloudflareWorkersAI
 
 from config import settings
+from graph.filesystem_tools import (
+    close_app, create_file, edit_file, find_files, open_app, read_file, write_file,
+)
 from graph.memory_tools import load_memory_prefix, read_memory
 from graph.state import JarvisState
+from graph.system_tools import (
+    lock_screen, mute_volume, set_volume, shutdown_pc, sleep_pc, take_screenshot,
+)
 from service.hotkey import cancel
 from service.tts import speak
 
-# MODEL = "gemini-3.5-flash-lite"
-MODEL = "@cf/qwen/qwen3.8-27b"
+MODEL = "gemini-3.5-flash-lite"
+# MODEL = "@cf/qwen/qwen3.8-27b"
 
 # Soft budget before the nudge tells the model to wrap up.
 TOOL_TURNS = 5
@@ -28,7 +34,11 @@ IRREVERSIBLE_TOOLS: list[str] = [
 
 SYSTEM_PROMPT = """You are Jarvis, a voice AI assistant. Most of what reaches you here needs a tool, but not everything does: a greeting, thanks, or plain chit-chat just gets a natural reply, no tool call needed.
 
-When the task does need a tool, use the ones you have. Call read_memory when you need a fact about the user, with keys copied from the index.
+When the task does need a tool, use the ones you have. You can open or close an app, find a file by name, read, create, edit, or overwrite a text file, and control the machine directly: lock the screen, adjust or mute volume, sleep, shut down, or take a screenshot. When the instruction asks for one of these, call the matching tool and wait for its result before confirming. Do not reply that something is done without calling the tool that does it.
+
+To open, read, edit, or overwrite a file, you need its exact path. If you don't already have it, call find_files with a narrow queries first to locate it rather than guessing a path. If the file name itself is unclear or could mean more than one thing, you must call ask_clarifying_question instead of guessing which file was meant as user give voice inputs and the transcript recieved might be wrong at times.
+
+Call read_memory when you need a fact about the user, with keys copied from the index.
 
 When something required to finish is missing or ambiguous, and you cannot reasonably guess it, call ask_clarifying_question with a short, natural question. Do this only when you truly cannot proceed without the answer.
 """
@@ -91,21 +101,25 @@ def ask_clarifying_question(question: str) -> str:
     return question
 
 
-TOOLS = [read_memory, ask_clarifying_question]
+TOOLS = [
+    read_memory, ask_clarifying_question,
+    open_app, find_files, read_file, close_app, edit_file, create_file, write_file,
+    lock_screen, mute_volume, set_volume, sleep_pc, shutdown_pc, take_screenshot,
+]
 
 # Same config on every turn, so the cached prefix never changes.
-# llm = ChatGoogleGenerativeAI(
-#     model=MODEL,
-#     api_key=settings.gemini_api_key,
-#     thinking_level="minimal",
-#     timeout=120, max_retries=1,
-# )
-llm = ChatCloudflareWorkersAI(
+llm = ChatGoogleGenerativeAI(
     model=MODEL,
-    account_id=settings.cf_account_id,
-    api_token=settings.cf_api_token,
-    model_kwargs={"reasoning_effort": "low"},
+    api_key=settings.gemini_api_key,
+    thinking_level="high",
+    timeout=120, max_retries=1,
 )
+# llm = ChatCloudflareWorkersAI(
+#     model=MODEL,
+#     account_id=settings.cf_account_id,
+#     api_token=settings.cf_api_token,
+#     model_kwargs={"reasoning_effort": "xhigh"},
+# )
 model_with_tools = llm.bind_tools(TOOLS)  # Tools stay bound every turn, same reason.
 
 # Seconds between keystrokes when typing a compose-routed answer live.

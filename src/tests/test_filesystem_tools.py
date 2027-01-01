@@ -1,7 +1,5 @@
 """Tests for the filesystem tools: open, search, read, close, edit, create, overwrite."""
 
-import os
-import time
 from types import SimpleNamespace
 
 import graph.filesystem_tools as filesystem_tools_module
@@ -31,47 +29,97 @@ def test_open_app_reports_the_error_when_it_cannot_open(monkeypatch):
 
 # ---------------------------------------------------------------- find_files
 
-def test_find_files_matches_filename_case_insensitively(tmp_path, monkeypatch):
-    monkeypatch.setattr(filesystem_tools_module, "SEARCH_ROOTS", [tmp_path])
-    (tmp_path / "Resume.pdf").write_text("x")
-    (tmp_path / "notes.txt").write_text("x")
+class FakeField:
+    def __init__(self, value):
+        self.Value = value
+
+
+class FakeFields:
+    def __init__(self, row):
+        self.row = row
+
+    def Item(self, name):
+        return FakeField(self.row[name])
+
+
+class FakeRecordset:
+    def __init__(self, rows):
+        self.rows = rows
+        self.index = 0
+
+    @property
+    def EOF(self):
+        return self.index >= len(self.rows)
+
+    @property
+    def Fields(self):
+        return FakeFields(self.rows[self.index])
+
+    def MoveNext(self):
+        self.index += 1
+
+
+class FakeConnection:
+    def __init__(self, rows=()):
+        self.rows = list(rows)
+        self.opened_with = None
+        self.executed_sql = None
+        self.closed = False
+
+    def Open(self, connection_string):
+        self.opened_with = connection_string
+
+    def Execute(self, sql):
+        self.executed_sql = sql
+        return (FakeRecordset(self.rows),)
+
+    def Close(self):
+        self.closed = True
+
+
+def _row(path):
+    return {"System.ItemPathDisplay": path, "System.DateModified": "2026-01-01"}
+
+
+def test_find_files_returns_paths_from_the_search_index(monkeypatch):
+    fake = FakeConnection(rows=[_row(r"C:\Users\praty\Desktop\resume.pdf")])
+    monkeypatch.setattr(filesystem_tools_module, "Dispatch", lambda name: fake)
     result = find_files.invoke({"query": "resume"})
-    assert [p.name for p in result] == ["Resume.pdf"]
+    assert result == [filesystem_tools_module.Path(r"C:\Users\praty\Desktop\resume.pdf")]
+    assert fake.closed is True
 
 
-def test_find_files_searches_recursively(tmp_path, monkeypatch):
-    monkeypatch.setattr(filesystem_tools_module, "SEARCH_ROOTS", [tmp_path])
-    nested = tmp_path / "old" / "2023"
-    nested.mkdir(parents=True)
-    (nested / "resume.pdf").write_text("x")
-    result = find_files.invoke({"query": "resume"})
-    assert len(result) == 1
+def test_find_files_scopes_the_query_to_existing_search_roots(tmp_path, monkeypatch):
+    existing = tmp_path / "exists"
+    existing.mkdir()
+    monkeypatch.setattr(filesystem_tools_module, "SEARCH_ROOTS", [existing, tmp_path / "missing"])
+    fake = FakeConnection()
+    monkeypatch.setattr(filesystem_tools_module, "Dispatch", lambda name: fake)
+    find_files.invoke({"query": "anything"})
+    assert f"SCOPE='file:{existing}'" in fake.executed_sql
+    assert "missing" not in fake.executed_sql
 
 
-def test_find_files_skips_a_missing_root(tmp_path, monkeypatch):
+def test_find_files_skips_the_query_entirely_when_no_root_exists(tmp_path, monkeypatch):
     monkeypatch.setattr(filesystem_tools_module, "SEARCH_ROOTS", [tmp_path / "does-not-exist"])
+    calls = []
+    monkeypatch.setattr(filesystem_tools_module, "Dispatch", lambda name: calls.append(name))
     assert find_files.invoke({"query": "anything"}) == []
+    assert calls == []  # never even opened a connection
 
 
-def test_find_files_sorts_newest_first(tmp_path, monkeypatch):
-    monkeypatch.setattr(filesystem_tools_module, "SEARCH_ROOTS", [tmp_path])
-    older = tmp_path / "older.txt"
-    newer = tmp_path / "newer.txt"
-    older.write_text("x")
-    newer.write_text("x")
-    old_time = time.time() - 100
-    os.utime(older, (old_time, old_time))
-    result = find_files.invoke({"query": ".txt"})
-    assert [p.name for p in result] == ["newer.txt", "older.txt"]
+def test_find_files_escapes_single_quotes_in_the_query(monkeypatch):
+    fake = FakeConnection()
+    monkeypatch.setattr(filesystem_tools_module, "Dispatch", lambda name: fake)
+    find_files.invoke({"query": "bob's file"})
+    assert "bob''s file" in fake.executed_sql
 
 
-def test_find_files_caps_to_max_results(tmp_path, monkeypatch):
-    monkeypatch.setattr(filesystem_tools_module, "SEARCH_ROOTS", [tmp_path])
-    monkeypatch.setattr(filesystem_tools_module, "MAX_RESULTS", 2)
-    for i in range(3):
-        (tmp_path / f"match{i}.txt").write_text("x")
-    result = find_files.invoke({"query": "match"})
-    assert len(result) == 2
+def test_find_files_caps_to_max_results_in_the_query(monkeypatch):
+    fake = FakeConnection()
+    monkeypatch.setattr(filesystem_tools_module, "Dispatch", lambda name: fake)
+    find_files.invoke({"query": "anything"})
+    assert f"TOP {filesystem_tools_module.MAX_RESULTS}" in fake.executed_sql
 
 
 # ---------------------------------------------------------------- read_file

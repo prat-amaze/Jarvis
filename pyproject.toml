@@ -20,6 +20,7 @@ dependencies = [
     "pydantic>=2.13.4",
     "pydantic-settings>=2.16.4",
     "pyperclip>=1.11.0",
+    "pywin32>=312",
     "scipy>=1.17.1",
     "sounddevice>=0.5.5",
     "websockets>=16.0",

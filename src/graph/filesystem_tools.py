@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 from langchain_core.tools import tool
+from win32com.client import Dispatch
 
 # Standard user folders only. Not the whole drive: a deliberate privacy and
 # performance boundary, not just a default.
@@ -37,23 +38,51 @@ def open_app(name: str) -> str:
 
 # ---------------------------------------------------------------- leaf: search
 
+def _scope_clause() -> str:
+    """The SQL SCOPE clause restricting a search to the roots that exist, or "" if none do."""
+    roots = [root for root in SEARCH_ROOTS if root.exists()]
+    return " OR ".join(f"SCOPE='file:{root}'" for root in roots)
+
+
+def _build_query_sql(query: str, scope: str) -> str:
+    """The Windows Search SQL for files whose name contains query, newest first."""
+    safe_query = query.replace("'", "''")
+    return (
+        f"SELECT TOP {MAX_RESULTS} System.ItemPathDisplay, System.DateModified "
+        f"FROM SystemIndex "
+        f"WHERE ({scope}) "
+        f"AND System.FileName LIKE '%{safe_query}%' "
+        f"AND System.ItemType <> 'Directory' "
+        f"ORDER BY System.DateModified DESC"
+    )
+
+
 @tool
 def find_files(query: str) -> list[Path]:
     """Files under the standard user folders whose name contains query, newest first.
 
+    Queries the Windows Search index (the same one Explorer and Start menu
+    search use) instead of walking the disk, so this returns instantly
+    regardless of folder size, slow cloud-synced folders, or junctions.
+
     query: matched case-insensitively against the filename only, not the full path.
     Capped to MAX_RESULTS.
     """
-    query = query.lower()
-    matches = []
-    for root in SEARCH_ROOTS:
-        if not root.exists():
-            continue
-        for path in root.rglob("*"):
-            if path.is_file() and query in path.name.lower():
-                matches.append(path)
-    matches.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return matches[:MAX_RESULTS]
+    scope = _scope_clause()
+    if not scope:
+        return []
+
+    connection = Dispatch("ADODB.Connection")
+    connection.Open("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
+    try:
+        recordset = connection.Execute(_build_query_sql(query, scope))[0]
+        matches = []
+        while not recordset.EOF:
+            matches.append(Path(recordset.Fields.Item("System.ItemPathDisplay").Value))
+            recordset.MoveNext()
+        return matches
+    finally:
+        connection.Close()
 
 
 # ---------------------------------------------------------------- leaf: read

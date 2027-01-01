@@ -56,3 +56,5 @@ Compose's second model call once ran 112 seconds and produced under 300 tokens o
 
 ### act sends a full system prompt on every fresh task, not just the first. also not slicing history. giving entire thing
 Still open.
+
+### open [app] or close [app] tools are executed immediately but then llm call or tts after that takes time ruining UX. 
