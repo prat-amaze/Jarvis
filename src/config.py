@@ -30,10 +30,11 @@ class Settings(BaseSettings):
 
     # Deepgram
     model: str = "nova-3"
-    language: str = "en"
+    language: str = "en-IN"
     target_rate: int = 16000
     keyterms: tuple[str, ...] = (
         "Jarvis",
+        "Scribe",
     )
 
     # Paste
@@ -42,7 +43,6 @@ class Settings(BaseSettings):
     restore_delay_ms: int = 300
 
     # History
-    router_history_turns: int = 5  # The router's history window.
     history_size: int = 20  # The act loop's history window.
 
 

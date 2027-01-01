@@ -4,10 +4,10 @@ from pathlib import Path
 
 from config import settings
 from graph.act import TaskCancelled, cancelled_state_patch
-from graph.graph import build_graphFI
+from graph.graph import build_graph
 from service.hotkey import approval, cancel, rejection, trigger, wait_for_decision, wait_for_press_or_cancel
 from service.overlay import ListeningOverlay, load_gif_frames
-from service.sd import MicStreamN
+from service.sd import MicStream
 from service.selection import get_selected_text
 from service.stt import LiveTranscriber
 
@@ -42,7 +42,7 @@ def capture_utterance(mic, transcriber, overlay) -> str:
         # if time.monotonic() - started_at >= settings.max_utterance_seconds:
         #     trigger.force_release()
         #     break
-        time.sleep(0.05)
+        time.sleep(0.005)
 
     # Pause capture, then flush remaining audio before finalizing.
     mic.pause()
@@ -71,6 +71,7 @@ def run() -> None:
     approval.start()
     rejection.start()
     cancel.start()
+    
     print(f"Ready! Hold '{settings.hotkey}' to dictate (Ctrl+C in terminal to quit)...")
 
     # One thread for the whole run: generated once here, never per invoke. The
@@ -97,6 +98,12 @@ def run() -> None:
                     final = None
                 else:
                     transcript = capture_utterance(mic, transcriber, overlay)
+
+                    if not transcript.strip():
+                        # A blank utterance (e.g. a stray hotkey tap) is not an answer or
+                        # a new task. Leave `awaiting` as it was and wait for a real one.
+                        overlay.hide()
+                        continue
 
                     # Pause the hotkey so our own paste shortcut doesn't start a new recording.
                     trigger.set_paused(True)

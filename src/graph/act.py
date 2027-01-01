@@ -98,7 +98,7 @@ llm = ChatGoogleGenerativeAI(
 model_with_tools = llm.bind_tools(TOOLS)  # Tools stay bound every turn, same reason.
 
 # Seconds between keystrokes when typing a compose-routed answer live.
-TYPE_DELAY_SECONDS = 0.8
+TYPE_DELAY_SECONDS = 0.005
 
 
 # ---------------------------------------------------------------- leaf: prompts
