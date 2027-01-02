@@ -223,6 +223,18 @@ def test_act_pauses_on_a_clarifying_question(monkeypatch, fake_speak):
     assert fake_speak == ["Clarification needed: Which project?"]
 
 
+def test_act_speaks_a_pause_on_the_compose_route_too(monkeypatch, fake_speak, fake_keyboard):
+    """A pause is a system interrupt, not typed document text, so it is spoken on any route."""
+    llm = FakeLLM(script=[_ask("Which project?")])
+    monkeypatch.setattr(act_module, "model_with_tools", llm)
+    monkeypatch.setattr(act_module, "llm", llm)
+
+    state = act({"transcript": "write an email about it", "route": "compose"})
+    assert state["awaiting"] == "clarification"
+    assert fake_speak == ["Clarification needed: Which project?"]
+    assert fake_keyboard == []  # never typed, since it isn't the final answer
+
+
 def test_should_continue_act_ends_while_awaiting():
     state = {"awaiting": "clarification", "messages": [_ask()]}
     assert should_continue_act(state) == "end"

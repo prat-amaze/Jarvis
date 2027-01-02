@@ -23,6 +23,7 @@ Miscellaneous
     Local Audit Log: Log transcript -> intent -> memory/tool -> output in JSON.
 
 Future Developments
+    llm at dictation for clean text
     Voice-Guided Browser Form Filler: Trigger via button/hotkey and speak instructions to fill fields on the open webpage one by one (using vault data and memory where relevant, with confirmation before submit).
     Last-Resort Shell Runner: Run an arbitrary PowerShell command as a fallback when no other tool fits, always gated on approval, with the spoken approval naming the actual command, not just the tool.
     App-Aware Output Presets: Match output structure automatically to the target app (short for chat, structured for email, raw for notes).

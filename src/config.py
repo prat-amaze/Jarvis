@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     gemini_api_key: str | None = None  # Not used by dictation.
     cf_account_id: str | None = None  # Cloudflare Workers AI, for the act agent's model.
     cf_api_token: str | None = None
+    tavily_api_key: str | None = None  # Search, for the web_search tool.
 
     # Trigger
     hotkey: str = "right ctrl"

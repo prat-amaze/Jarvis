@@ -14,6 +14,7 @@ from graph.state import JarvisState
 from graph.system_tools import (
     lock_screen, mute_volume, set_volume, shutdown_pc, sleep_pc, take_screenshot,
 )
+from graph.web_search_tools import web_search
 from service.hotkey import cancel
 from service.tts import speak
 
@@ -40,6 +41,8 @@ To open, read, edit, or overwrite a file, you need its exact path. If you don't 
 
 Call read_memory when you need a fact about the user, with keys copied from the index.
 
+Call web_search when you need a fact from the internet that you don't already know or isn't in memory. It takes several seconds to come back, so don't call it for something you can already answer.
+
 When something required to finish is missing or ambiguous, and you cannot reasonably guess it, call ask_clarifying_question with a short, natural question. Do this only when you truly cannot proceed without the answer.
 """
 
@@ -47,6 +50,8 @@ When something required to finish is missing or ambiguous, and you cannot reason
 COMPOSE_SUFFIX = """When you are ready to give your final answer, output only the finished text. No preamble, no explanation, no quotes around it, no markdown code fences.
 
 The instruction says what to write. When a selection is given, it is the source material: work from it and keep what still fits, rather than starting over. When there is no selection, write from scratch.
+
+The finished text is itself the final answer: it gets typed where the user is working, so return it directly. Do not call create_file or write_file to save it unless the instruction explicitly asks you to save or write it to a file. If you do save a file for an explicit ask like that, the final answer is still the text you wrote, not a confirmation that you saved it.
 
 Use what you know about the user only where it is relevant, and never refer to it or say where the facts came from. Never invent a fact, metric, date, name, or link that is not in the instruction, the selection, or what you have read.
 
@@ -105,6 +110,7 @@ TOOLS = [
     read_memory, ask_clarifying_question,
     open_app, find_files, read_file, close_app, edit_file, create_file, write_file,
     lock_screen, mute_volume, set_volume, sleep_pc, shutdown_pc, take_screenshot,
+    web_search,
 ]
 
 # Same config on every turn, so the cached prefix never changes.
@@ -153,10 +159,13 @@ def build_human_message(transcript: str, selection: str) -> str:
 def stream_act(model, messages, route: str):
     """Streams one model turn, typing a compose-routed text turn live as it streams.
 
-    Returns (mode, response): mode is "tool" or "text", response is the merged
-    chunk with the same shape as an invoke() response.
+    Returns (mode, response, typed): mode is "tool" or "text", response is the
+    merged chunk with the same shape as an invoke() response, typed is True if
+    the text was already typed live as it streamed — the only case that
+    happens is a compose-routed text turn.
     """
     mode = None
+    typed = False
     merged = None
     for chunk in model.stream(messages):
         if cancel.was_pressed():
@@ -172,8 +181,9 @@ def stream_act(model, messages, route: str):
 
         if mode == "text" and chunk.text and route == "compose":
             keyboard.write(chunk.text, delay=TYPE_DELAY_SECONDS)
+            typed = True
 
-    return mode, merged
+    return mode, merged, typed
 
 
 # ---------------------------------------------------------------- leaf: resolutions
@@ -210,10 +220,15 @@ def _awaiting_for(call: dict) -> tuple[str, str]:
     ), "approval"
 
 
-def _speak_if_act(route: str, result: dict) -> None:
-    """Speaks the output, once, for the act route. compose types instead of speaking."""
-    if route == "act" and result.get("output"):
-        speak(result["output"])
+def _speak_unless_typed(output, typed: bool) -> None:
+    """Speaks the output once, unless it was already delivered by typing it live.
+
+    A pause (clarification or approval) is never typed, so it is always
+    spoken here, on any route — it is a system interrupt, not text meant for
+    whatever document is open.
+    """
+    if output and not typed:
+        speak(output)
 
 
 # ---------------------------------------------------------------- leaf: tool execution
@@ -264,7 +279,7 @@ def act(state: JarvisState) -> JarvisState:
             result["session_active"] = True
         else:
             result["awaiting"] = None  # Nothing left to ask.
-        _speak_if_act(route, result)
+        _speak_unless_typed(result.get("output"), typed=False)  # Resuming never types anything.
         return result
 
     transcript = state.get("transcript", "")
@@ -291,7 +306,7 @@ def act(state: JarvisState) -> JarvisState:
 
     # At the hard cap, answer with no tools bound.
     model = llm if turns + 1 >= MAX_TURNS else model_with_tools
-    mode, response = stream_act(model, messages + opening + nudge, route)
+    mode, response, typed = stream_act(model, messages + opening + nudge, route)
 
     result = {"messages": opening + nudge + [response], "model_turns": turns + 1}
 
@@ -316,7 +331,7 @@ def act(state: JarvisState) -> JarvisState:
             # Already typed live; kept only as a record.
             result["final_text"] = response.text
 
-    _speak_if_act(route, result)
+    _speak_unless_typed(result.get("output"), typed)
     return result
 
 
